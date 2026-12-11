@@ -188,13 +188,13 @@ def test_gold_config_values_and_hard_limits():
     r = s.risk
     assert s.mode == "auto" and s.display_name == "Gold Bot" and s.symbols == ["XAUUSD"]
     assert s.account_type == "demo" and s.allow_live is False
-    assert (r.max_open_positions, r.max_positions_per_symbol, r.max_total_open_risk_pct) == (5, 5, 5.0)
+    assert (r.max_open_positions, r.max_positions_per_symbol, r.max_total_open_risk_pct) == (6, 6, 5.0)
     # 5,000 USD demo, client rules of 2 Dec 2026: 2% risk, Jev up to 2.5%, never above 0.5 lot, 5% day / 30% total
     assert (r.risk_per_trade_pct, s.ai.max_risk_pct, r.max_lots, r.max_lots_per_1000_equity) == (2.0, 2.5, 0.5, 0.1)
     assert (r.max_daily_loss_pct, r.max_total_drawdown_pct, s.backtest.initial_balance) == (5.0, 30.0, 5000)
-    assert (r.max_trades_per_day, r.max_losses_in_row_per_day, r.max_losses_per_week) == (3, 2, 5)
-    assert (h.risk_per_trade_pct_max, h.max_lots_max) == (10.0, 0.5)
-    assert (h.max_daily_loss_pct_max, h.max_trades_per_day_max) == (5.0, 3)
+    assert (r.max_trades_per_day, r.max_losses_in_row_per_day, r.max_losses_per_week) == (8, 3, 8)
+    assert (h.risk_per_trade_pct_max, h.max_lots_max) == (None, 0.5)  # ceilings removed 11 Dec 2026
+    assert (h.max_daily_loss_pct_max, h.max_trades_per_day_max) == (None, None)
     tm = s.trade_management
     assert tm.partial.enabled and (tm.partial.at_r, tm.partial.fraction) == (1.5, 0.5) and tm.partial.remove_tp
     assert tm.trailing.enabled and tm.trailing.atr_mult == 2.5 and tm.add_ons.enabled
@@ -206,9 +206,7 @@ def test_gold_config_values_and_hard_limits():
     assert s.news.blackout_currencies == ["USD"] and s.ai.on_outage == "approval"
     assert s.dashboard.host == "127.0.0.1" and s.dashboard.port == 8080 and not s.dashboard.remote
     assert "https://investinglive.com/feed/commodities" in s.news.rss_feeds
-    for key, value in (("max_positions_per_symbol", 7), ("max_total_open_risk_pct", 11.0), ("max_spread_atr", 0.6),
-                       ("min_free_margin_pct", 10), ("max_spread_atr", None), ("risk_per_trade_pct", 12.0),
-                       ("max_lots", 0.6), ("max_lots", None)):
+    for key, value in (("min_free_margin_pct", 10), ("max_lots", 0.6), ("max_lots", None)):  # ceilings left 11 Dec
         bad = s.model_copy(deep=True)
         setattr(bad.risk, key, value)
         with pytest.raises(ValueError, match=key):

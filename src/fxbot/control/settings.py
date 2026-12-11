@@ -31,7 +31,7 @@ SETTABLE: dict[str, type] = {
     "strategy.min_rule_score": float,
     "ai.max_risk_pct": float,
     "ai.on_outage": str,
-    "ai.confidence.skip_below": int,
+    "ai.confidence.skip_below": float,
     "ai.confidence.half_size_below": int,
     "news.blackout.high_minutes_before": int,
     "news.blackout.high_minutes_after": int,

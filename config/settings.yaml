@@ -33,7 +33,7 @@ strategy:
   # retried each M15 bar until 20:00 UTC. It skips the retest / MACD / RSI checks only. Spread, news blackout, margin,
   # lot cap, 3 trades a day, the 5% day loss, the 2-in-a-row and 5-a-week loss stops and the kill switch still
   # apply, and Jev may only shrink it (unless it rates the news risk high). Those are the "critical" skips.
-  daily_min: {enabled: true, after_utc_hour: 12, until_utc_hour: 20, risk_pct: 0.5, sl_atr: 1.5, tp_r: 1.5}
+  daily_min: {enabled: true, after_utc_hour: 12, until_utc_hour: 20, risk_pct: 1.0, sl_atr: 1.5, tp_r: 1.5}  # 11 Dec 2026: 0.5 to 1.0, week of 4 Dec: 0.01 lot risked 18 to 27 USD, over the 6 to 12 USD budget
   # Client indicators (2 Dec 2026): EMA 9 / 36 / 200 on the trend TF (H1) replace EMA 21 / 50 / 200. They drive the
   # London trend check, the add-on trend check and the filters below.
   ema: {fast: 9, slow: 36, trend: 200}
@@ -71,12 +71,12 @@ risk:                      # 5,000 USD demo account. Client precaution rules of 
                                         # risk is also capped by what is left of the 5% after today's loss and the
                                         # open trades' risk
   max_total_drawdown_pct: 30.0          # kill switch 30% below the peak
-  max_trades_per_day: 3                 # client point 1: at most 1 to 3 trades a day (add-ons count)
-  max_losses_in_row_per_day: 2          # client point 3: 2 losing trades in a row today = no more trades today
-  max_losses_per_week: 5                # client point 7: 5 losing trades this week = paused until Monday, Telegram
+  max_trades_per_day: 8                 # 11 Dec 2026, Nishit: more trades (was 3), add-ons count
+  max_losses_in_row_per_day: 3          # 11 Dec 2026: 3 losing trades in a row today = no more trades today (was 2)
+  max_losses_per_week: 8                # 11 Dec 2026: 8 losing trades this week (was 5) = paused until Monday, Telegram
                                         # alert "system needs improvement" (/resume overrides)
-  max_open_positions: 5                 # N gold positions
-  max_positions_per_symbol: 5
+  max_open_positions: 6                 # N gold positions
+  max_positions_per_symbol: 6
   max_total_open_risk_pct: 5.0          # sum of open risk across all gold trades (a trade at breakeven counts 0,
                                         # so add-ons fit once the earlier trades are safe)
   min_entry_spacing_atr: 1.0            # new entry must be at least this far from the last one
@@ -87,6 +87,7 @@ risk:                      # 5,000 USD demo account. Client precaution rules of 
   max_spread_price: 0.60                # absolute ceiling in USD
   min_free_margin_pct: 50               # after the new trade
   max_lots_per_1000_equity: 0.1         # 0.5 lot on 5,000 USD, less if equity falls
+  min_lot_budget_multiple: 2.0          # 11 Dec 2026: the 0.01 lot may risk up to 2x a small budget (Jev-halved trades)
   max_lots: 0.5                         # client rule: never more than 0.5 lot per gold trade
   loss_streak_cooldown: {losses: 3, minutes: 120}
   session:                 # broker server time (MetaQuotes-Demo is UTC+2); measured in G0
@@ -145,7 +146,7 @@ ai:
   jev_model: "typesafe/jev-1.14"            # real Jev via the Decisions API (/api/alpha/decisions), pinned
   jev_base: https://openrouter.ai           # NOT typesafe/jev-router: that routes chat calls to general LLMs
   timeout_seconds: 20
-  confidence: {skip_below: 3, half_size_below: 7}   # 23 Nov 2026 showcase: was 4, Jev rejected every signal
+  confidence: {skip_below: 2.5, half_size_below: 7}   # 23 Nov 2026 showcase: was 4, Jev rejected every signal
   max_risk_pct: 2.5            # Jev may raise a strong setup from 2% up to 2.5% (confidence above 7 of 10)
   strong_confidence_min: 7.0
   manage: {enabled: true, min_prob: 0.55, tighten_atr_mult: 1.5}  # Jev reviews open trades at every bar close

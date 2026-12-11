@@ -45,6 +45,12 @@ def _load_settings_for_tests(*args, **kwargs):
     r.max_losses_in_row_per_day = r.max_losses_per_week = None
     h.max_daily_loss_pct_max, h.max_trades_per_day_max = 15.0, 15
     h.max_losses_in_row_per_day_max = h.max_losses_per_week_max = None
+    # 11 Dec 2026: the real hard_limits.yaml has no ceilings for these; the older tests keep the old ceilings so the
+    # ceiling mechanism itself stays tested (the real config is checked in test_client_rules.py).
+    h.risk_per_trade_pct_max, h.max_total_drawdown_pct_max, h.max_total_open_risk_pct_max = 10.0, 30.0, 10.0
+    h.max_open_positions_max = h.max_positions_per_symbol_max = 6
+    h.max_spread_atr_max = 0.5
+    r.max_open_positions = r.max_positions_per_symbol = 5
     return s, h
 
 

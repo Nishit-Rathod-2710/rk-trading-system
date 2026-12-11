@@ -162,3 +162,17 @@ def test_entry_utc_window():
     assert session_block(datetime(2026, 11, 10, 10, 0), s) is None
     assert session_block(datetime(2026, 11, 10, 20, 0), s).startswith("outside entry hours")
     assert session_block(datetime(2026, 11, 10, 8, 30), s).startswith("outside entry hours")  # 06:30 UTC
+
+
+def test_min_lot_multiple_lets_min_lot_through_within_twice_the_budget():
+    from fxbot.risk.sizing import size_from_loss_per_lot
+
+    # equity 5,000, 0.25% budget = 12.5; the min lot risks 21 per 0.01 lot (loss per lot 2,100)
+    strict = size_from_loss_per_lot(5000, 0.25, 2100.0, EURUSD)
+    assert strict.lots == 0 and "min lot" in strict.reason
+    ok = size_from_loss_per_lot(5000, 0.25, 2100.0, EURUSD, min_lot_multiple=2.0)
+    assert ok.lots == EURUSD.volume_min and ok.risk_amount == 21.0
+    too_big = size_from_loss_per_lot(5000, 0.25, 3000.0, EURUSD, min_lot_multiple=2.0)  # 30 > 2 x 12.5
+    assert too_big.lots == 0
+    capped = size_from_loss_per_lot(5000, 2.0, 2100.0, EURUSD, max_risk_pct=0.25, min_lot_multiple=2.0)
+    assert capped.lots == 0  # the open-risk budget stays strict

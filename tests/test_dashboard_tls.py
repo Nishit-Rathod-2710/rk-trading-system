@@ -51,7 +51,7 @@ def test_local_settings_file_is_merged_and_cannot_loosen_hard_limits(tmp_path):
     d = s.dashboard
     assert (d.host, d.remote, d.tls) == ("0.0.0.0", True, True)
     assert d.port == base.dashboard.port and s.risk.max_trades_per_day == base.risk.max_trades_per_day  # merged
-    (tmp_path / "settings.local.yaml").write_text("risk:\n  risk_per_trade_pct: 50\n", encoding="utf-8")
+    (tmp_path / "settings.local.yaml").write_text("risk:\n  max_losses_per_week: 50\n", encoding="utf-8")
     with pytest.raises(LimitViolation):
         real_load_settings(tmp_path)
 

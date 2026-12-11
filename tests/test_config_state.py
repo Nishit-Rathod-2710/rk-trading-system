@@ -14,7 +14,7 @@ from fxbot.storage.db import Database
 def test_default_config_loads_within_hard_limits():
     s, h = load_settings()
     assert s.account_type == "demo"
-    assert s.risk.risk_per_trade_pct <= h.risk_per_trade_pct_max
+    assert s.symbols
     assert s.symbols
 
 
@@ -22,9 +22,9 @@ def test_hard_limit_violation_rejected(tmp_path: Path):
     shutil.copytree(CONFIG_DIR, tmp_path / "config")
     p = tmp_path / "config" / "settings.yaml"
     data = yaml.safe_load(p.read_text(encoding="utf-8"))
-    data["risk"]["risk_per_trade_pct"] = 15.0  # ceiling is 10% (hard_limits.yaml, 18 Nov 2026)
+    data["risk"]["max_losses_in_row_per_day"] = 4  # ceiling is 3 (hard_limits.yaml, 11 Dec 2026)
     p.write_text(yaml.safe_dump(data), encoding="utf-8")
-    with pytest.raises(LimitViolation, match="risk_per_trade_pct"):
+    with pytest.raises(LimitViolation, match="max_losses_in_row_per_day"):
         load_settings(tmp_path / "config")
 
 

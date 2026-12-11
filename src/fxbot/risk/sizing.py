@@ -63,10 +63,12 @@ def lot_ceiling(equity: float, max_lots_per_1000: float | None, max_lots: float 
 
 def size_from_loss_per_lot(equity: float, risk_pct: float, loss_per_lot: float, spec: SymbolSpec,
                            factor: float = 1.0, max_risk_pct: float | None = None,
-                           max_lots: float | None = None) -> SizeResult:
+                           max_lots: float | None = None, min_lot_multiple: float = 1.0) -> SizeResult:
     """Lots so that the loss at SL (``loss_per_lot`` for 1.0 lot, from the broker) is within budget.
     Always rounds down; 0 if the minimum lot is too risky. ``max_lots`` is a hard lot ceiling (see
-    ``lot_ceiling``); a trade it pushes below the minimum lot is skipped."""
+    ``lot_ceiling``); a trade it pushes below the minimum lot is skipped. ``min_lot_multiple`` (above 1) lets the
+    minimum lot through when it risks at most that many times the budget, unless the open-risk budget is what
+    limits the trade (then the cap stays strict)."""
     budget, capped = risk_budget(equity, risk_pct, factor, max_risk_pct)
     if loss_per_lot <= 0:
         return SizeResult(0.0, 0.0, budget, "invalid loss per lot")
@@ -76,6 +78,11 @@ def size_from_loss_per_lot(equity: float, risk_pct: float, loss_per_lot: float, 
         lots = _floor_step(max_lots, spec.volume_step)
         if lots < spec.volume_min:
             return SizeResult(0.0, 0.0, budget, f"lot cap {max_lots:.2f} is below the min lot {spec.volume_min}")
+    if lots < spec.volume_min and not capped and min_lot_multiple > 1 and \
+            spec.volume_min * loss_per_lot <= budget * min_lot_multiple:
+        lots = spec.volume_min
+        return SizeResult(lots, round(lots * loss_per_lot, 2), budget,
+                          f"ok (min lot {spec.volume_min} risks {lots * loss_per_lot:.2f}, budget {budget:.2f})")
     if lots < spec.volume_min:
         if capped:
             return SizeResult(0.0, 0.0, budget, f"open-risk budget: only {max(0.0, max_risk_pct):.2f}% of equity "
