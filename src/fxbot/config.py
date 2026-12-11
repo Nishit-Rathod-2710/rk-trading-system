@@ -292,7 +292,7 @@ class NewsCfg(BaseModel):
 
 
 class ConfidenceCfg(BaseModel):
-    skip_below: int = Field(4, ge=0, le=10)
+    skip_below: float = Field(4, ge=0, le=10)  # decimals allowed since 11 Dec 2026 (2.5)
     half_size_below: int = Field(7, ge=0, le=10)
 
 

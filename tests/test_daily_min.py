@@ -34,7 +34,7 @@ def test_real_config_has_the_daily_minimum_and_a_ceiling():
     s, h = real_load_settings()
     dm = s.strategy.daily_min
     assert dm.enabled and (dm.after_utc_hour, dm.until_utc_hour) == (12, 20)
-    assert (dm.risk_pct, dm.sl_atr, dm.tp_r) == (0.5, 1.5, 1.5)
+    assert (dm.risk_pct, dm.sl_atr, dm.tp_r) == (1.0, 1.5, 1.5)  # risk raised from 0.5 on 11 Dec 2026
     check_hard_limits(s, h)
     t = s.model_copy(deep=True)
     t.strategy.daily_min.risk_pct = h.daily_min_risk_pct_max + 0.1
@@ -49,7 +49,7 @@ async def test_places_a_small_trend_trade_when_nothing_opened(env):
     (t,) = _trades(env)
     assert t.strategy == "daily_min" and t.direction == "buy"  # the H1 trend of the fixture is up
     equity = 100_000.0
-    assert 0 < t.initial_risk <= equity * 0.005 * 1.02  # 0.5% risk, not the normal 1%
+    assert 0 < t.initial_risk <= equity * 0.01 * 1.02  # 1% daily-minimum risk (11 Dec 2026)
     assert t.sl < t.entry_price < t.tp
     text = next(m for _, m in notifier.messages if m.startswith("OPENED"))
     assert "Strategy: daily_min" in text and "Daily minimum trade" in text

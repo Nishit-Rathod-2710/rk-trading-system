@@ -45,7 +45,7 @@ SETTING_META: dict[str, tuple[str, str, float | None, str | None, str]] = {
                      "approval: send an approval card. skip: drop the signal."),
     "ai.max_risk_pct": ("Jev: max risk on strong setups", "AI", 0.5, "%",
                         "Jev may raise a strong setup's risk from the risk per trade up to this."),
-    "ai.confidence.skip_below": ("Jev: skip below", "AI", 1, "/10", "Skip when Jev's confidence is below this."),
+    "ai.confidence.skip_below": ("Jev: skip below", "AI", 0.5, "/10", "Skip when Jev's confidence is below this."),
     "ai.confidence.half_size_below": ("Jev: half size below", "AI", 1, "/10",
                                       "Half size when Jev's confidence is below this."),
     "news.blackout.high_minutes_before": ("Blackout before news", "News", 5, "min",
