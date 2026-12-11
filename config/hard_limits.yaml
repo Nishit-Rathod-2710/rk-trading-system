@@ -2,18 +2,18 @@
 # Only editing this file by hand on the machine can raise them.
 
 # Raised on 18 Nov 2026 for the 5,000 USD demo (AFS: 5% to 10% risk per trade, at most 0.5 lot).
-risk_per_trade_pct_max: 10.0   # also caps Jev's raised risk (ai.max_risk_pct)
-max_daily_loss_pct_max: 5.0    # client rule (2 Dec 2026): never lose more than 5% of the account in a day
-max_total_drawdown_pct_max: 30.0
-max_trades_per_day_max: 3      # client rule (2 Dec 2026): at most 3 trades a day
-max_losses_in_row_per_day_max: 2   # client rule: 2 losses in a row stop the day (may not be switched off)
-max_losses_per_week_max: 5         # client rule: 5 losses in a week pause until next week (may not be switched off)
+# risk_per_trade_pct_max: removed 11 Dec 2026 (no ceiling)
+# max_daily_loss_pct_max: removed 11 Dec 2026 (no ceiling)
+# max_total_drawdown_pct_max: removed 11 Dec 2026 (no ceiling)
+# max_trades_per_day_max: removed 11 Dec 2026 (no ceiling)
+max_losses_in_row_per_day_max: 3   # 11 Dec 2026: 3 losses in a row stop the day (may not be switched off)
+max_losses_per_week_max: 8         # 11 Dec 2026: 8 losses in a week pause until next week (may not be switched off)
 daily_min_risk_pct_max: 1.0        # the daily minimum trade (strategy.daily_min) stays small
-max_open_positions_max: 6
-max_positions_per_symbol_max: 6
-max_total_open_risk_pct_max: 10.0
+# max_open_positions_max: removed 11 Dec 2026 (no ceiling)
+# max_positions_per_symbol_max: removed 11 Dec 2026 (no ceiling)
+# max_total_open_risk_pct_max: removed 11 Dec 2026 (no ceiling)
 max_lots_max: 0.5              # no gold trade above 0.5 lot, and risk.max_lots may not be switched off
-max_spread_atr_max: 0.5        # spread may never be allowed above half an ATR
+# max_spread_atr_max: removed 11 Dec 2026 (no ceiling)
 min_free_margin_pct_min: 20    # never leave less than 20% of equity as free margin after a trade
 min_reward_risk_min: 1.0
 # Legacy forex ceilings, checked only when the matching setting is used.

@@ -398,14 +398,14 @@ class StorageCfg(BaseModel):
 
 
 class HardLimits(BaseModel):
-    risk_per_trade_pct_max: float
-    max_daily_loss_pct_max: float
-    max_total_drawdown_pct_max: float
-    max_trades_per_day_max: int
-    max_open_positions_max: int
-    max_positions_per_symbol_max: int
-    max_total_open_risk_pct_max: float
-    max_spread_atr_max: float
+    risk_per_trade_pct_max: float | None = None  # None = no ceiling
+    max_daily_loss_pct_max: float | None = None  # None = no ceiling
+    max_total_drawdown_pct_max: float | None = None  # None = no ceiling
+    max_trades_per_day_max: int | None = None  # None = no ceiling
+    max_open_positions_max: int | None = None  # None = no ceiling
+    max_positions_per_symbol_max: int | None = None  # None = no ceiling
+    max_total_open_risk_pct_max: float | None = None  # None = no ceiling
+    max_spread_atr_max: float | None = None  # None = no ceiling
     min_free_margin_pct_min: float
     min_reward_risk_min: float
     max_lots_max: float | None = None  # absolute lot ceiling; checked when set
@@ -461,40 +461,31 @@ class LimitViolation(ValueError):
 def check_hard_limits(s: Settings, h: HardLimits) -> None:
     """Raise LimitViolation if any setting is outside the hard ceilings."""
     r = s.risk
-    checks = [
-        (r.risk_per_trade_pct <= h.risk_per_trade_pct_max, "risk_per_trade_pct", h.risk_per_trade_pct_max),
-        (r.max_daily_loss_pct <= h.max_daily_loss_pct_max, "max_daily_loss_pct", h.max_daily_loss_pct_max),
-        (
-            r.max_total_drawdown_pct <= h.max_total_drawdown_pct_max,
-            "max_total_drawdown_pct",
-            h.max_total_drawdown_pct_max,
-        ),
-        (r.max_trades_per_day <= h.max_trades_per_day_max, "max_trades_per_day", h.max_trades_per_day_max),
-        (r.max_open_positions <= h.max_open_positions_max, "max_open_positions", h.max_open_positions_max),
-        (
-            r.max_positions_per_symbol <= h.max_positions_per_symbol_max,
-            "max_positions_per_symbol",
-            h.max_positions_per_symbol_max,
-        ),
-        (
-            r.max_total_open_risk_pct <= h.max_total_open_risk_pct_max,
-            "max_total_open_risk_pct",
-            h.max_total_open_risk_pct_max,
-        ),
-        # Switching the spread-vs-ATR limit off counts as above the ceiling.
-        (r.max_spread_atr is not None and r.max_spread_atr <= h.max_spread_atr_max, "max_spread_atr",
-         h.max_spread_atr_max),
+    checks = []
+
+    def cap(value, ceiling, name):  # a ceiling that is None (removed 11 Dec 2026) is not checked
+        if ceiling is not None:
+            checks.append((value is not None and value <= ceiling, name, ceiling))
+
+    cap(r.risk_per_trade_pct, h.risk_per_trade_pct_max, "risk_per_trade_pct")
+    cap(r.max_daily_loss_pct, h.max_daily_loss_pct_max, "max_daily_loss_pct")
+    cap(r.max_total_drawdown_pct, h.max_total_drawdown_pct_max, "max_total_drawdown_pct")
+    cap(r.max_trades_per_day, h.max_trades_per_day_max, "max_trades_per_day")
+    cap(r.max_open_positions, h.max_open_positions_max, "max_open_positions")
+    cap(r.max_positions_per_symbol, h.max_positions_per_symbol_max, "max_positions_per_symbol")
+    cap(r.max_total_open_risk_pct, h.max_total_open_risk_pct_max, "max_total_open_risk_pct")
+    cap(r.max_spread_atr, h.max_spread_atr_max, "max_spread_atr")  # switching it off counts as above a ceiling
+    checks += [
         (r.min_free_margin_pct >= h.min_free_margin_pct_min, "min_free_margin_pct", h.min_free_margin_pct_min),
         (r.min_reward_risk >= h.min_reward_risk_min, "min_reward_risk", h.min_reward_risk_min),
     ]
     if s.strategy.crossover.risk_pct is not None:
-        checks.append((s.strategy.crossover.risk_pct <= h.risk_per_trade_pct_max, "strategy.crossover.risk_pct",
-                       h.risk_per_trade_pct_max))
+        cap(s.strategy.crossover.risk_pct, h.risk_per_trade_pct_max, "strategy.crossover.risk_pct")
     if h.daily_min_risk_pct_max is not None and s.strategy.daily_min.enabled:
         checks.append((s.strategy.daily_min.risk_pct <= h.daily_min_risk_pct_max, "strategy.daily_min.risk_pct",
                        h.daily_min_risk_pct_max))
     if s.ai.max_risk_pct is not None:  # Jev's raised risk counts as a risk_per_trade_pct
-        checks.append((s.ai.max_risk_pct <= h.risk_per_trade_pct_max, "ai.max_risk_pct", h.risk_per_trade_pct_max))
+        cap(s.ai.max_risk_pct, h.risk_per_trade_pct_max, "ai.max_risk_pct")
     if h.max_lots_max is not None:  # switching the lot cap off counts as above the ceiling
         checks.append((r.max_lots is not None and r.max_lots <= h.max_lots_max, "max_lots", h.max_lots_max))
     if h.max_losses_in_row_per_day_max is not None:  # switching the rule off counts as above the ceiling

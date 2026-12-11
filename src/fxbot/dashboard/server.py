@@ -1253,7 +1253,7 @@ def create_app(orch, settings: Settings | None = None, secrets: Secrets | None =
             if risk_pct <= 0:
                 raise ApiError(422, "validation_error", "risk_pct must be above 0")
             ceiling = hub.ctl.limits_loader().risk_per_trade_pct_max
-            if risk_pct > ceiling:
+            if ceiling is not None and risk_pct > ceiling:
                 raise ApiError(422, "hard_limit", {"key": "risk_pct", "message": f"{risk_pct} % is above the hard "
                                                    f"limit of {ceiling} %", "ceiling": ceiling})
         if lots is not None and lots <= 0:

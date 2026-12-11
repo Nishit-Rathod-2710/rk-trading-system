@@ -71,12 +71,12 @@ risk:                      # 5,000 USD demo account. Client precaution rules of 
                                         # risk is also capped by what is left of the 5% after today's loss and the
                                         # open trades' risk
   max_total_drawdown_pct: 30.0          # kill switch 30% below the peak
-  max_trades_per_day: 3                 # client point 1: at most 1 to 3 trades a day (add-ons count)
-  max_losses_in_row_per_day: 2          # client point 3: 2 losing trades in a row today = no more trades today
-  max_losses_per_week: 5                # client point 7: 5 losing trades this week = paused until Monday, Telegram
+  max_trades_per_day: 8                 # 11 Dec 2026, Nishit: more trades (was 3), add-ons count
+  max_losses_in_row_per_day: 3          # 11 Dec 2026: 3 losing trades in a row today = no more trades today (was 2)
+  max_losses_per_week: 8                # 11 Dec 2026: 8 losing trades this week (was 5) = paused until Monday, Telegram
                                         # alert "system needs improvement" (/resume overrides)
-  max_open_positions: 5                 # N gold positions
-  max_positions_per_symbol: 5
+  max_open_positions: 6                 # N gold positions
+  max_positions_per_symbol: 6
   max_total_open_risk_pct: 5.0          # sum of open risk across all gold trades (a trade at breakeven counts 0,
                                         # so add-ons fit once the earlier trades are safe)
   min_entry_spacing_atr: 1.0            # new entry must be at least this far from the last one

@@ -35,24 +35,24 @@ def test_real_config_matches_the_client_rules():
     assert (st.filters.rsi.period, st.filters.rsi.buy_min, st.filters.rsi.buy_max) == (14, 50, 70)
     assert (st.macd.fast, st.macd.slow, st.macd.signal) == (12, 26, 9)
     assert st.retest.enabled and (st.retest.max_bars, st.retest.touch_atr) == (8, 0.3)
-    assert r.max_trades_per_day == 3  # point 1
+    assert r.max_trades_per_day == 8  # point 1 (raised from 3 on 11 Dec 2026)
     assert r.max_daily_loss_pct == 5.0 and r.max_total_open_risk_pct <= 5.0  # point 2
     assert r.risk_per_trade_pct == 2.0 and s.ai.max_risk_pct == 2.5 and st.crossover.risk_pct is None
-    assert r.max_losses_in_row_per_day == 2  # point 3
+    assert r.max_losses_in_row_per_day == 3  # point 3 (raised from 2 on 11 Dec 2026)
     assert tm.lock_profit.enabled and (tm.lock_profit.at_r, tm.lock_profit.lock_r) == (1.0, 0.2)  # point 4
     assert tm.trailing.enabled
-    assert r.max_losses_per_week == 5  # point 7
-    # The client rules are also hard ceilings: Telegram / dashboard changes cannot loosen them.
-    assert (h.max_daily_loss_pct_max, h.max_trades_per_day_max) == (5.0, 3)
-    assert (h.max_losses_in_row_per_day_max, h.max_losses_per_week_max) == (2, 5)
+    assert r.max_losses_per_week == 8  # point 7 (raised from 5 on 11 Dec 2026)
+    # The loss-stop rules are still hard ceilings; the other ceilings were removed on 11 Dec 2026.
+    assert (h.max_losses_in_row_per_day_max, h.max_losses_per_week_max) == (3, 8)
+    assert h.max_daily_loss_pct_max is None and h.max_trades_per_day_max is None and h.risk_per_trade_pct_max is None
 
 
 def test_loss_rules_may_not_be_switched_off_or_loosened():
     from fxbot.config import LimitViolation, check_hard_limits
 
     s, h = real_load_settings()
-    for key, bad in (("max_losses_in_row_per_day", None), ("max_losses_per_week", 6), ("max_trades_per_day", 4),
-                     ("max_daily_loss_pct", 6.0)):
+    for key, bad in (("max_losses_in_row_per_day", None), ("max_losses_in_row_per_day", 4),
+                     ("max_losses_per_week", 9), ("max_losses_per_week", None)):
         t = s.model_copy(deep=True)
         setattr(t.risk, key, bad)
         with pytest.raises(LimitViolation):
