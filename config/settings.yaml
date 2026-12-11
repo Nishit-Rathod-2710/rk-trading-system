@@ -1,0 +1,189 @@
+# All tunables for the gold (XAUUSD) bot. See PLAN.md section 5.
+# Telegram /set changes are validated against config/hard_limits.yaml.
+
+mode: auto                 # backtest | paper | semi_auto | auto (auto is still demo-only: see allow_live)
+display_name: "Gold Bot"   # name used in start / stop messages
+account_type: demo         # demo | live (live needs an explicit flag plus a Telegram confirm)
+allow_live: false          # must be set to true by hand before account_type: live is accepted
+
+symbols: [XAUUSD]
+symbol_alias: {XAUUSD: XAUUSD}   # broker name, e.g. {XAUUSD: "XAUUSD.m"} or {XAUUSD: GOLD}
+timeframes:                # G2-selected family (gate FAILED; demo system test only)
+  trend: H1
+  entry: M15
+
+strategy:
+  # Branch strategy/breakout: London breakout of the Asian range (strategy C, passed its pre-registered gate on
+  # 17 Nov 2026, reports/s3_results.md). DEMO forward test only. pullback = the old EMA + Fibonacci rules.
+  rule_set: london
+  london: {trend: trend, sl: range, tp_r: 2.5, end_hour: 16}   # with the H1 trend, stop at range, 2.5R, until 16 UTC (23 Nov 2026 showcase, was 13)
+  # DEMO EXPERIMENT (18 Nov 2026, Nishit): research rule set J, which FAILED its gate (reports/s5_results.md):
+  # EMA 9 crosses SMA 21, 3 ATR stop, 2.5R. Runs next to the London breakout under the same limits and Jev; trades
+  # are labelled strategy = crossover.
+  # 20 Nov 2026, Nishit: CLIENT SHOWCASE setting for the Monday 23 Nov presentation, so the demo shows auto trades.
+  # Faster version: M15 bars, no trend check, 12 h limit, 1% risk (about 50 USD a trade). Quick backtest (not a
+  # gate): about 1.8 trades a weekday, roughly break-even (PF 0.98 to 1.08), max drawdown about 18 to 20%.
+  # Not tested for profit. After the presentation go back to: entry H1, trend H4, trend_filter true, max_hours 48,
+  # risk_pct null.
+  # 2 Dec 2026 client rules: risk_pct null, so the crossover uses the normal 2% like London (was 1%).
+  crossover: {enabled: true, entry: M15, trend: H1, pair: "9/21", trend_filter: false, sl_atr: 3.0, tp_r: 2.5,
+              max_hours: 12, risk_pct: null}   # risk_pct null = risk.risk_per_trade_pct (2%)
+  # 3 Dec 2026, Nishit: demo testing wants at least one trade every server day. If nothing has opened by 12:00 UTC, a
+  # small trend trade is placed (H1 EMA 9 vs 36 direction, market entry on M15, stop 1.5 ATR, target 1.5R, risk 0.5%),
+  # retried each M15 bar until 20:00 UTC. It skips the retest / MACD / RSI checks only. Spread, news blackout, margin,
+  # lot cap, 3 trades a day, the 5% day loss, the 2-in-a-row and 5-a-week loss stops and the kill switch still
+  # apply, and Jev may only shrink it (unless it rates the news risk high). Those are the "critical" skips.
+  daily_min: {enabled: true, after_utc_hour: 12, until_utc_hour: 20, risk_pct: 0.5, sl_atr: 1.5, tp_r: 1.5}
+  # Client indicators (2 Dec 2026): EMA 9 / 36 / 200 on the trend TF (H1) replace EMA 21 / 50 / 200. They drive the
+  # London trend check, the add-on trend check and the filters below.
+  ema: {fast: 9, slow: 36, trend: 200}
+  # Client indicator checks on every automated entry (London, crossover, add-ons). Buy: H1 close above EMA 200 and
+  # EMA 9 above EMA 36, M15 MACD histogram above 0, M15 RSI(14) 50 to 70. Sell: the mirror image (RSI 30 to 50).
+  filters:
+    enabled: true
+    ema: true
+    macd: true
+    rsi: {period: 14, buy_min: 50, buy_max: 70}
+  # Client point 5: enter at the retest. The breakout / cross bar arms the setup; the entry is the first of the next
+  # 8 entry bars (2 h on M15) that comes back within 0.3 ATR of the broken level (London: the Asian range side,
+  # crossover: EMA 9) and closes back beyond it in the trade's direction. No retest, no trade.
+  retest: {enabled: true, max_bars: 8, touch_atr: 0.3}
+  fibonacci:
+    levels: [0.382, 0.5, 0.618]
+    extensions: [1.272, 1.618]
+    swing_lookback: 100
+    swing_strength: 3
+  supertrend: {period: 10, multiplier: 3.0}
+  macd: {fast: 12, slow: 26, signal: 9}
+  volume: {ma_period: 20, min_ratio: 1.0}
+  atr_period: 14
+  sl_atr_buffer: 0.3         # SL beyond the pullback extreme, in ATR (Phase 4 sweep)
+  min_sl_atr: 1.0            # SL at least this many ATR from entry (G2-selected)
+  min_sl_price: null         # USD floor on the stop (null = off). G2: floors of 5 and 8 cut trades without helping
+  min_trend_slope_atr: 0     # trend-strength filter: EMA trend move over trend_slope_bars, in ATR (0 = off)
+  trend_slope_bars: 10
+  min_rule_score: 1.0        # 0.4 for the primary rules + 0.2 per safety check: 1.0 = all 3 (G2-selected)
+
+risk:                      # 5,000 USD demo account. Client precaution rules of 2 Dec 2026 (points 1 to 3 and 7)
+  risk_per_trade_pct: 2.0               # about 100 USD on 5,000 (was 5%): two losses stay under the 5% day limit.
+                                        # Jev may raise a strong setup to ai.max_risk_pct (2.5%)
+  max_daily_loss_pct: 5.0               # client point 2: the day's loss never above 5% of the account. A new trade's
+                                        # risk is also capped by what is left of the 5% after today's loss and the
+                                        # open trades' risk
+  max_total_drawdown_pct: 30.0          # kill switch 30% below the peak
+  max_trades_per_day: 3                 # client point 1: at most 1 to 3 trades a day (add-ons count)
+  max_losses_in_row_per_day: 2          # client point 3: 2 losing trades in a row today = no more trades today
+  max_losses_per_week: 5                # client point 7: 5 losing trades this week = paused until Monday, Telegram
+                                        # alert "system needs improvement" (/resume overrides)
+  max_open_positions: 5                 # N gold positions
+  max_positions_per_symbol: 5
+  max_total_open_risk_pct: 5.0          # sum of open risk across all gold trades (a trade at breakeven counts 0,
+                                        # so add-ons fit once the earlier trades are safe)
+  min_entry_spacing_atr: 1.0            # new entry must be at least this far from the last one
+  same_direction_only: true
+  min_reward_risk: 1.5
+  max_spread_atr: 0.10                  # spread / entry-timeframe ATR(14) (G0, measured on M15). Use a lower
+                                        # value on higher entry timeframes: about 0.05 on H1, 0.025 on H4
+  max_spread_price: 0.60                # absolute ceiling in USD
+  min_free_margin_pct: 50               # after the new trade
+  max_lots_per_1000_equity: 0.1         # 0.5 lot on 5,000 USD, less if equity falls
+  max_lots: 0.5                         # client rule: never more than 0.5 lot per gold trade
+  loss_streak_cooldown: {losses: 3, minutes: 120}
+  session:                 # broker server time (MetaQuotes-Demo is UTC+2); measured in G0
+    daily_break_start: "22:55"   # market closed 23:00 to 01:00 server; spreads abnormal until 01:15
+    daily_break_end: "01:15"     # no entries and no jump alerts inside this window
+    friday_cutoff_hour: 21       # last Friday bar is 22:59 server
+    monday_start_hour: 1
+    entry_utc_start: null    # optional entry window in UTC hours, e.g. 7 and 17 (null = any time)
+    entry_utc_end: null
+
+trade_management:              # 18 Nov meeting: book profit, then ride the move on a trailing stop
+  # Client point 4 (2 Dec 2026): first stop move is above the entry. At +1R the stop goes to entry + 0.2R (plus
+  # spread), then the trailing stop below takes over and follows price as far as the move goes.
+  lock_profit: {enabled: true, at_r: 1.0, lock_r: 0.2}
+  breakeven_at_r: 1.5          # stop to breakeven at +1.5R (only if the lock above is off)
+  partial: {enabled: true, at_r: 1.5, fraction: 0.5, remove_tp: true}  # book half at +1.5R, rest has no target
+  trailing: {enabled: true, atr_mult: 2.5}   # after breakeven: stop trails 2.5 x M15 ATR behind price
+  add_ons: {enabled: true, sl_atr: 2.0, tp_r: 2.5}  # same-direction add-on once all open trades are safe; Jev decides
+  max_trade_duration_hours: 12
+  exit_on_supertrend_flip: false
+
+news:
+  forexfactory_url: https://nfs.faireconomy.media/ff_calendar_thisweek.json
+  refresh_minutes: 60
+  blackout: {high_minutes_before: 30, high_minutes_after: 30, medium: false}
+  blackout_currencies: [USD]            # events that block gold (optional CNY)
+  # Substring match on the event title, any impact. Only the real FOMC events: Forex Factory rates the individual
+  # "FOMC Member X Speaks" Low, so they no longer block entries or trigger the pre-news breakeven (18 Nov 2026).
+  always_avoid: [FOMC Statement, FOMC Meeting Minutes, FOMC Press Conference, FOMC Economic Projections,
+                 Federal Funds Rate, Interest Rate, Non-Farm, CPI, PPI, PCE, GDP, Fed Chair, Powell, Unemployment,
+                 Retail Sales]
+  protect_open_trades: {enabled: true, minutes_before: 15}  # profitable trades to breakeven before such news
+  rss_feeds:               # verified 2026-11-09 with scripts/spike_news.py (gold feeds added after G0)
+    - https://www.fxstreet.com/rss/news
+    - https://investinglive.com/feed/news          # forexlive.com serves the same feed
+    - https://www.investing.com/rss/news_1.rss
+    - https://www.investing.com/rss/news_95.rss
+    - https://www.ecb.europa.eu/rss/press.html
+    - https://www.federalreserve.gov/feeds/press_all.xml
+    - https://www.fxstreet.com/rss/analysis          # gold feeds, verified in G0 (2026-11-13)
+    - https://investinglive.com/feed/commodities
+    - https://www.investing.com/rss/news_11.rss
+  sentiment_refresh_minutes: 15
+  sentiment:
+    lookback_hours: 6
+    max_headlines: 40
+    min_confidence: 0.4      # DeepSeek scores currencies without news at ~0.1: those are ignored
+    max_age_minutes: 120
+    strong: 0.6              # pair sentiment (confidence-weighted) this far against the trade: skip
+    moderate: 0.3            # this far against: half size
+    usd_weight: 0.5          # gold score = XAU - usd_weight * USD (a bearish dollar is bullish gold)
+
+ai:
+  base_url: https://openrouter.ai/api/v1
+  llm_model: "deepseek/deepseek-v4.1-flash-1017"  # DeepSeek V4.1 Flash, pinned dated version (news sentiment, summaries)
+  jev_model: "typesafe/jev-1.14"            # real Jev via the Decisions API (/api/alpha/decisions), pinned
+  jev_base: https://openrouter.ai           # NOT typesafe/jev-router: that routes chat calls to general LLMs
+  timeout_seconds: 20
+  confidence: {skip_below: 3, half_size_below: 7}   # 23 Nov 2026 showcase: was 4, Jev rejected every signal
+  max_risk_pct: 2.5            # Jev may raise a strong setup from 2% up to 2.5% (confidence above 7 of 10)
+  strong_confidence_min: 7.0
+  manage: {enabled: true, min_prob: 0.55, tighten_atr_mult: 1.5}  # Jev reviews open trades at every bar close
+  memory: {enabled: true, last_n: 8, lookback_trades: 200}         # this account's past trades, shown to Jev
+  monthly_budget_usd: 30
+  on_outage: approval       # approval | skip: what happens when Jev is unreachable
+  jev_enabled: true         # Jev decides entries and size, and minds open trades like a human trader
+  sentiment_enabled: false  # London breakout demo: off (the news-calendar blackout still applies)
+
+failsafe:
+  jump: {atr_mult: 3.0, window_seconds: 60}
+  on_jump: tighten          # alert | tighten | close_all
+  on_failure: tighten       # alert | tighten | close_all
+  heartbeat_seconds: 30
+
+telegram:
+  approval_timeout_minutes: 5
+  daily_report_time: "22:00"   # IST
+  timezone: Asia/Kolkata
+
+backtest:
+  start: "2023-01-01"        # demo server history begins Oct 2022 (100k bar terminal limit)
+  initial_balance: 5000
+  commission_per_lot: 0      # MetaQuotes-Demo has no commission; set the real broker's value later
+  slippage_points: 2         # added against us on every fill
+  min_spread_points: 5       # spread floor (0.5 pip): MT5 bar spreads are minimums and often 0
+  spread_floor_points: {XAUUSD: 20}
+  in_sample_fraction: 0.7    # walk-forward split: first 70% in-sample, last 30% out-of-sample
+  news_filter: true
+
+dashboard:
+  enabled: true
+  host: 127.0.0.1
+  port: 8080
+  remote: false              # true = login required (DASHBOARD_USER / DASHBOARD_PASSWORD_HASH in .env)
+  session_hours: 12
+  restart_seconds: 60        # after a crash or a busy port, retry the web server this often (0 = never)
+
+storage:
+  db_path: data/fxbot.db
+  log_dir: logs

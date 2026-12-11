@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <title>Gold Bot</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230F0F0F'/%3E%3Ctext x='16' y='22' font-size='15' font-family='Arial' font-weight='700' text-anchor='middle' fill='%23fff'%3EAu%3C/text%3E%3C/svg%3E">
+  <script>
+    // Before first paint (no flash). Storage can be blocked, so everything is guarded.
+    // Theme: "light" or "dark" saved by the header menu; anything else (or nothing) follows the device.
+    // Welcome screen: once per browser tab; ?nowelcome skips it. A 5 s failsafe removes it even if app.js fails.
+    (function () {
+      var de = document.documentElement;
+      try { var t = localStorage.getItem("goldbot.theme"); if (t === "light" || t === "dark") de.setAttribute("data-theme", t); } catch (e) {}
+      try {
+        if (!sessionStorage.getItem("goldbot.welcomed") && !/[?&]nowelcome\b/.test(location.search)) {
+          de.classList.add("welcome-on");
+          sessionStorage.setItem("goldbot.welcomed", "1");
+          setTimeout(function () { de.classList.remove("welcome-on"); }, 5000);
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <script>
+    // Fresh files on every load. /css and /js are served without a cache rule, so browsers keep old copies on
+    // their own and a lazily loaded page script (for example pages/chart.js) can stay stale even after Ctrl+F5.
+    // index.html itself is never cached, so it tags the stylesheet and every module with this load's version
+    // through an import map. A NEW module file must be added to MODULES below (or it can be served stale).
+    (function () {
+      var v = Date.now().toString(36);
+      window.GOLDBOT_V = v;
+      var MODULES = ["app", "actions", "api", "charts", "prefs", "store", "ui", "welcome",
+        "pages/overview", "pages/chart", "pages/signals", "pages/trades", "pages/news", "pages/settings", "pages/system"];
+      var imports = {};
+      for (var i = 0; i < MODULES.length; i++) imports["/js/" + MODULES[i] + ".js"] = "/js/" + MODULES[i] + ".js?v=" + v;
+      var map = document.createElement("script");
+      map.type = "importmap";
+      map.textContent = JSON.stringify({ imports: imports });
+      document.currentScript.after(map);
+      document.write('<link rel="stylesheet" href="css/app.css?v=' + v + '">');
+    })();
+  </script>
+  <noscript><link rel="stylesheet" href="css/app.css"></noscript>
+</head>
+<body>
+  <div class="welcome" id="welcome" aria-hidden="true">
+    <canvas class="welcome-canvas"></canvas>
+    <div class="welcome-center">
+      <div class="welcome-mark">Au</div>
+      <p class="welcome-greet"></p>
+      <div class="welcome-title">Gold Bot</div>
+      <div class="welcome-price"></div>
+      <div class="welcome-progress"><span></span></div>
+      <p class="welcome-note">Connecting to the bot</p>
+    </div>
+    <p class="welcome-skip">Click or press any key to skip</p>
+  </div>
+  <div class="topbar" id="topbar" aria-hidden="true"></div>
+  <a class="skip-link" href="#view">Skip to content</a>
+
+  <header class="app-header">
+    <div class="header-row">
+      <a class="brand" href="#/overview" aria-label="Gold Bot, go to Overview">
+        <div class="brand-mark" aria-hidden="true">Au</div>
+        <span class="brand-name" id="brand-name">Gold Bot</span>
+      </a>
+      <nav class="nav" id="nav" aria-label="Pages">
+        <a href="#/overview">Overview</a>
+        <a href="#/chart">Chart</a>
+        <a href="#/signals">Signals</a>
+        <a href="#/trades">Trades</a>
+        <a href="#/news">News</a>
+        <a href="#/settings">Settings</a>
+        <a href="#/system">System</a>
+        <span class="nav-indicator" id="nav-indicator" aria-hidden="true"></span>
+      </nav>
+      <div class="header-actions">
+        <div class="theme-wrap">
+          <button class="btn small ghost theme-toggle" id="theme-toggle" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="theme-menu" aria-label="Theme: system" title="Theme">
+            <svg class="ico ico-system" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="1.75" y="2.5" width="12.5" height="8.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 13.75h5M8 11v2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            <svg class="ico ico-sun" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.4 1.4M11.6 11.6L13 13M3 13l1.4-1.4M11.6 4.4L13 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            <svg class="ico ico-moon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.5 10.2A6 6 0 0 1 5.8 2.5a6 6 0 1 0 7.7 7.7z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+            <span class="theme-label">System</span>
+          </button>
+          <div class="menu" id="theme-menu" role="menu" aria-label="Theme" hidden>
+            <button type="button" role="menuitemradio" aria-checked="false" data-theme-choice="system">
+              <svg class="ico" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="1.75" y="2.5" width="12.5" height="8.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 13.75h5M8 11v2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+              <span>System<span class="menu-sub">Follows this device</span></span>
+            </button>
+            <button type="button" role="menuitemradio" aria-checked="false" data-theme-choice="light">
+              <svg class="ico" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.4 1.4M11.6 11.6L13 13M3 13l1.4-1.4M11.6 4.4L13 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+              <span>Light</span>
+            </button>
+            <button type="button" role="menuitemradio" aria-checked="false" data-theme-choice="dark">
+              <svg class="ico" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.5 10.2A6 6 0 0 1 5.8 2.5a6 6 0 1 0 7.7 7.7z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+              <span>Dark</span>
+            </button>
+          </div>
+        </div>
+        <button class="btn small ghost" id="logout-btn" type="button" hidden>Log out</button>
+        <button class="btn-stop" id="stop-all-btn" type="button" aria-describedby="stop-all-desc">STOP ALL</button>
+        <span class="sr-only" id="stop-all-desc">Closes every open position and turns on the kill switch. Asks you to type STOP first.</span>
+        <button class="btn ghost icon nav-toggle" id="nav-toggle" type="button" aria-controls="nav" aria-expanded="false" aria-label="Menu">
+          <svg class="ico" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M3 6h14M3 10h14M3 14h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="status-row">
+      <div class="header-status" id="header-status" role="group" aria-label="Bot status"></div>
+    </div>
+  </header>
+
+  <div class="banner offline" id="offline-banner" role="alert" hidden>BOT OFFLINE: no status for over 10 seconds. Reconnecting...</div>
+  <div class="banner warn" id="kill-banner" role="status" hidden></div>
+
+  <main id="view" tabindex="-1" aria-live="off">
+    <div class="skeleton" role="status" aria-label="Loading"><span class="sk-line"></span><span class="sk-line"></span><span class="sk-line"></span></div>
+  </main>
+
+  <footer class="footer">
+    <span id="footer-info">Gold Bot dashboard</span>
+    <span><a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">Charts by TradingView</a></span>
+  </footer>
+
+  <div class="toasts" id="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
+  <div id="modal-root"></div>
+
+  <noscript><p style="padding:16px">This dashboard needs JavaScript.</p></noscript>
+  <script src="js/vendor/lightweight-charts.standalone.production.js"></script>
+  <script type="module">import "/js/app.js"; /* goes through the import map in <head>: always the current version */</script>
+</body>
+</html>

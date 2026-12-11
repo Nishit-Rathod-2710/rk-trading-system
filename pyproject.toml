@@ -1,0 +1,58 @@
+[project]
+name = "fxbot"
+version = "0.1.0"
+description = "AI-based automated forex trading system for MT5, controlled from Telegram"
+requires-python = ">=3.12"
+# Compiled packages are pinned to mature, widely installed releases. Windows Smart App Control
+# (enforced on the dev PC, cannot be turned off) blocks unsigned DLLs without a known reputation,
+# which hits brand-new wheels (pandas 3.1, SQLAlchemy 2.1, pydantic-core 2.50 were blocked on
+# 2026-11-10; these versions load and pass all tests). Re-test before raising any of these pins.
+dependencies = [
+    "MetaTrader5>=5.0.5",
+    "pandas>=2.3.3,<2.4",
+    "numpy>=2.3.5,<2.4",
+    "pydantic>=2.12.5,<2.13",
+    "pydantic-settings>=2.4",
+    "pyyaml>=6.0",
+    "python-dotenv>=1.0",
+    "httpx>=0.27",
+    "feedparser>=6.0",
+    "openai>=1.40",
+    # jiter (compiled, pulled in by openai): 0.19.0 was blocked by Smart App Control on 2026-11-16, 0.18.0 loads.
+    "jiter>=0.18.0,<0.19",
+    "python-telegram-bot>=21",
+    "apscheduler>=3.10,<4",
+    "sqlalchemy>=2.0.44,<2.1",
+    "tenacity>=8.5",
+    "structlog>=24.1",
+    # Dashboard (Phase G4), pure Python; these versions were verified under Smart App Control on the dev PC.
+    "fastapi>=0.162.6,<0.163",
+    "uvicorn>=0.54,<0.55",
+    "itsdangerous>=2.2",
+    "python-multipart>=0.0.33",
+    # HTTPS certificate for the remote dashboard (scripts/make_dashboard_cert.py)
+    "cryptography>=44,<47",  # 51.x was blocked by Smart App Control on the dev PC (2026-12-04), 46.x loads
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.6"]
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]

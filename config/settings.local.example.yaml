@@ -1,0 +1,11 @@
+# Copy to config/settings.local.yaml (git-ignored, never overwritten by an update) for settings that differ on one
+# machine. Anything here is merged on top of settings.yaml, key by key; hard_limits.yaml still applies.
+#
+# VPS dashboard you can open from a phone or laptop (see DEPLOY.md, section E). Before enabling it:
+#   1. .env needs DASHBOARD_USER and DASHBOARD_PASSWORD_HASH (scripts\make_dashboard_password.py)
+#   2. data\tls\dashboard.crt and .key must exist (scripts\make_dashboard_cert.py --ip <VPS public IP>)
+dashboard:
+  host: 0.0.0.0            # listen on every address (the default 127.0.0.1 is this machine only)
+  remote: true             # login required
+  tls_cert: data/tls/dashboard.crt
+  tls_key: data/tls/dashboard.key

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Gold Bot Login</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230F0F0F'/%3E%3Ctext x='16' y='22' font-size='15' font-family='Arial' font-weight='700' text-anchor='middle' fill='%23fff'%3EAu%3C/text%3E%3C/svg%3E">
+  <script>
+    // Apply the saved theme before first paint (no flash). Storage can be blocked, so guard it.
+    try { var t = localStorage.getItem("goldbot.theme"); if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t); } catch (e) {}
+  </script>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <main class="login-wrap">
+    <div class="login-stack">
+    <div class="page-title">
+      <h1>Gold Bot</h1>
+      <p class="lead">Sign in to the trading dashboard.</p>
+    </div>
+    <form class="card featured login-card" method="post" action="/login" autocomplete="on">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">Au</div>
+        <span class="brand-name">XAUUSD</span>
+      </div>
+      <div class="error-box" id="login-error" role="alert" hidden></div>
+      <div class="field">
+        <label for="username">User name</label>
+        <input id="username" name="username" type="text" autocomplete="username" required autofocus>
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+      </div>
+      <input type="hidden" name="next" id="next" value="">
+      <button class="btn primary" type="submit">Sign in</button>
+    </form>
+    </div>
+  </main>
+  <script>
+    (function () {
+      var q = new URLSearchParams(location.search);
+      var msg = { invalid: "Wrong user name or password.", rate_limited: "Too many attempts. Wait 15 minutes and try again.", expired: "Your session ended. Please sign in again." }[q.get("error") || ""];
+      if (msg) { var b = document.getElementById("login-error"); b.textContent = msg; b.hidden = false; }
+      var next = q.get("next") || "";
+      if (/^#\/[a-z-]*$/.test(next)) document.getElementById("next").value = next;
+    })();
+  </script>
+</body>
+</html>
