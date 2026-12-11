@@ -208,6 +208,7 @@ class RiskCfg(BaseModel):
     min_free_margin_pct: float = Field(50, ge=0, le=100)  # free margin left after the trade, % of equity
     # Lot ceiling per 1,000 of equity (client rule: 0.05 lot per 1,000 USD on gold); None = off
     max_lots_per_1000_equity: float | None = Field(None, gt=0)
+    min_lot_budget_multiple: float = Field(1.0, ge=1.0)  # min lot allowed if it risks up to this x the budget
     max_lots: float | None = Field(None, gt=0)  # absolute lot ceiling per trade (client: 0.5 on gold); None = off
     loss_streak_cooldown: CooldownCfg = CooldownCfg()
     # Client rules (2 Dec 2026): this many losing trades in a row on one server day = no more entries that day;

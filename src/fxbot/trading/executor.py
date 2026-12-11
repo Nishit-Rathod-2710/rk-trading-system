@@ -124,7 +124,8 @@ class Executor:
         """``max_risk_pct``: what is left of the total open-risk cap; the trade's risk is capped to it."""
         lpl = await self.loss_per_lot(symbol, direction, entry, sl)
         return size_from_loss_per_lot(equity, self.s.risk.risk_per_trade_pct, lpl, spec, factor, max_risk_pct,
-                                      lot_ceiling(equity, self.s.risk.max_lots_per_1000_equity, self.s.risk.max_lots))
+                                      lot_ceiling(equity, self.s.risk.max_lots_per_1000_equity, self.s.risk.max_lots),
+                                      self.s.risk.min_lot_budget_multiple)
 
     async def position_risk(self, p) -> float | None:
         """Money an open position loses if its SL is hit now (0 once the SL locks in breakeven or better).

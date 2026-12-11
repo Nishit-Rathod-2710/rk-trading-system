@@ -87,6 +87,7 @@ risk:                      # 5,000 USD demo account. Client precaution rules of 
   max_spread_price: 0.60                # absolute ceiling in USD
   min_free_margin_pct: 50               # after the new trade
   max_lots_per_1000_equity: 0.1         # 0.5 lot on 5,000 USD, less if equity falls
+  min_lot_budget_multiple: 2.0          # 11 Dec 2026: the 0.01 lot may risk up to 2x a small budget (Jev-halved trades)
   max_lots: 0.5                         # client rule: never more than 0.5 lot per gold trade
   loss_streak_cooldown: {losses: 3, minutes: 120}
   session:                 # broker server time (MetaQuotes-Demo is UTC+2); measured in G0
