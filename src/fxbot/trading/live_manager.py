@@ -57,6 +57,17 @@ class LiveManager:
         self.context = context  # the Pipeline: market_context(), memory_for(), news, for Jev's state
         self.protected: set[str] = set()  # news events whose pre-event protection already ran
 
+    def _own_management(self, strategy: str | None) -> tuple[str, float] | None:
+        """(entry TF, time limit in hours) for a strategy managed on its own bars: the crossover, or a setup whose
+        entry TF or time limit differs from the main ones. None = the main entry TF and trade_management."""
+        if strategy == "crossover":
+            cx = self.s.strategy.crossover
+            return cx.entry, cx.max_hours
+        cfg = self.s.strategy.setups.get(strategy or "")
+        if cfg is None or (cfg.entry == self.s.timeframes.entry and cfg.max_hours is None):
+            return None
+        return cfg.entry, cfg.max_hours or self.s.trade_management.max_trade_duration_hours
+
     async def manage_symbol(self, symbol: str, now_utc: datetime | None = None) -> list[str]:
         """Run at an entry-timeframe bar close for ``symbol``. Returns a list of actions taken."""
         now_utc = now_utc or datetime.now(UTC)
@@ -72,13 +83,12 @@ class LiveManager:
         bar = Bar(df.index[-1].to_pydatetime(), float(last["open"]), float(last["high"]), float(last["low"]),
                   float(last["close"]), spread, int(last["st_dir"]), float(last["atr"]))
         review: dict[int, tuple] = {}  # ticket -> (MT5 position, Position, direction) left for Jev
-        cx = self.s.strategy.crossover
-        cx_bar, cx_cfg = None, None
+        own: dict[str, tuple[Bar, object]] = {}  # entry TF + time limit -> (bar, management config)
         for p in positions:
             direction = "buy" if p.type == mt5.POSITION_TYPE_BUY else "sell"
             with self.db.session() as s:
                 t = s.scalar(select(Trade).where(Trade.ticket == p.ticket))
-                is_cx = bool(t and t.strategy == "crossover")
+                own_tf = self._own_management(t.strategy if t else None)
                 initial_sl = t.sl if t else p.sl
                 be_done = bool(t and any(h.get("reason") in SAFE_SL_REASONS for h in (t.sl_history or [])))
                 opened = _aware(t.opened_at) if t else server_to_utc(datetime.fromtimestamp(p.time, UTC))
@@ -87,16 +97,18 @@ class LiveManager:
                            initial_sl=initial_sl, breakeven_done=be_done or partial_done, partial_done=partial_done)
             be_buffer = spread + 2 * spec.point
             p_bar, p_cfg = bar, self.s.trade_management
-            if is_cx:  # crossover experiment: managed on its own (H1) bars and time limit, as backtested
-                if cx_bar is None:
-                    cdf = add_indicators(await self.md.bars(symbol, cx.entry, 300), self.s.strategy)
+            if own_tf is not None:  # crossover / a setup: managed on its own bars and time limit, as backtested
+                key = f"{own_tf[0]}:{own_tf[1]}"
+                if key not in own:
+                    cdf = add_indicators(await self.md.bars(symbol, own_tf[0], 300), self.s.strategy)
                     cl = cdf.iloc[-1]
-                    cx_bar = Bar(cdf.index[-1].to_pydatetime(), float(cl["open"]), float(cl["high"]),
-                                 float(cl["low"]), float(cl["close"]), spread, int(cl["st_dir"]), float(cl["atr"]))
-                    cx_cfg = self.s.trade_management.model_copy(deep=True)
-                    cx_cfg.max_trade_duration_hours = cx.max_hours
-                    cx_cfg.exit_on_supertrend_flip = False
-                p_bar, p_cfg = cx_bar, cx_cfg
+                    o_bar = Bar(cdf.index[-1].to_pydatetime(), float(cl["open"]), float(cl["high"]),
+                                float(cl["low"]), float(cl["close"]), spread, int(cl["st_dir"]), float(cl["atr"]))
+                    o_cfg = self.s.trade_management.model_copy(deep=True)
+                    o_cfg.max_trade_duration_hours = own_tf[1]
+                    o_cfg.exit_on_supertrend_flip = False
+                    own[key] = (o_bar, o_cfg)
+                p_bar, p_cfg = own[key]
             d = on_bar_close(pos, p_bar, now_utc, p_cfg, be_buffer=be_buffer)
             if d.close_reason:
                 actions.append(await self._close(p, symbol, direction, spec, d.close_reason))

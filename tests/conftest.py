@@ -36,6 +36,8 @@ def _load_settings_for_tests(*args, **kwargs):
     s.backtest.initial_balance = 100_000
     s.strategy.crossover.enabled = False  # demo experiment, tested in test_demo_5k.py
     s.strategy.daily_min.enabled = False  # daily minimum trade (3 Dec 2026), tested in test_daily_min.py
+    for setup in s.strategy.setups.values():  # price-action setups (16 Dec 2026), tested in test_setups.py
+        setup.enabled = False
     # 2 Dec 2026 client precaution rules (EMA 9 / 36 / 200 + MACD + RSI checks, retest entries, profit lock, 3 trades a
     # day, 2-in-a-row and weekly loss rules) are tested in test_client_rules.py; the older tests keep the old world.
     s.strategy.ema.fast, s.strategy.ema.slow = 21, 50

@@ -53,6 +53,78 @@ Session 12 below. Tests: **239 passed**, ruff clean.
 
 ---
 
+## 2026-12-16: Session 21 (quieter Telegram, multi-strategy setups; branch `feature/multi-strategy-quiet-telegram`)
+
+### Telegram (dashboard unchanged)
+- MT5 and system messages no longer go to Telegram: loop errors (such as "Error in snapshot loop: MT5 initialize
+  failed: Authorization failed"), watchdog "SYSTEM PROBLEM" / "System healthy again", dashboard down / back and news
+  startup problems. They carry `not_for_telegram` in the event data, so the dashboard and the log still show them.
+  Trade problems (Order FAILED, could not close), jump alerts, kill switch and loss pauses still go out.
+- The "No trade opened today ... daily minimum trade was skipped" note is kept off Telegram. It also fired wrongly at
+  market open: the server day rolls over at 22:00 UTC, after the 20:00 UTC cutoff.
+- No daily report on Saturday or Sunday (report time zone, IST). The monthly report is unchanged.
+
+### Multi-strategy
+Nishit's list of 12 strategies. Picked 4 that can be coded objectively for gold on M15 / H1 (head and shoulders:
+too rare and sell-only; scalping: spread and the M15 bar-close design), in `strategy/setups.py`:
+`smc` (structure break / change of character, entry on the pullback into the fair value gap or order block; covers
+order block, FVG, CHoCH, reversal), `zone` (support / resistance, supply / demand zone bounce), `tline` (trendline
+breakout and retest), `emafib` (EMA bounce in the Fibonacci 0.5 to 0.618 zone). One causal pass per setup; the full
+history masks and the bar-by-bar evaluator agree (tested).
+
+Live: `strategy.setups.<name>` (enabled, entry / trend TF, client filters on or off, own risk %, own time limit,
+params). Each runs at the close of its own entry bar (`Orchestrator._setup_bars`, `Pipeline.on_bar_close_setup`)
+after London and the crossover, through the same limits, verification, news blackout and Jev. Trades carry
+`strategy` = the setup name; setups on another entry TF or with their own time limit are managed on their own bars
+(`LiveManager._own_management`, shared with the crossover). The backtester now applies `context.size_factor`.
+
+Research (`scripts/multi_research.py`; pre-registrations `reports/multi_preregistration.md` and
+`reports/multi2_preregistration.md`; history from the STARTRADER demo terminal, M15 from Sep 2022). Live settings
+(2% risk, management, limits), no Jev, no news blackout. Chosen on 2022-10 to 2025-06, tested on 2025-07 to
+16 Dec 2026. Pass: PF >= 1.2, max DD < 20%, >= 0.8 trades a week, in-sample PF >= 1.1 (round 2 also: last 6 months
+PF >= 1.0).
+
+| Strategy | Round | Test PF | Test max DD | Trades a week | Last 6 months PF | Result |
+|---|---|---|---|---|---|---|
+| London breakout (live) | 1 | 1.42 | 7.8% | 1.1 | 1.21 | PASS |
+| Crossover M15 (live) | 1 | 1.19 | 30.5% | 3.2 | 1.01 | fail (in-sample PF 0.79) |
+| smc / zone / tline / emafib, all day, M15 / H1 | 1 | 0.94 to 0.99 | 25 to 52% | | | all fail |
+| tline: H1 entry, H4 trend, swing stop, 3R | 2 | 2.19 | 10.2% | 0.9 | 1.96 | PASS, enabled |
+| smc: M15, order block, any break, filters on, 07 to 17 UTC | 2 | 1.36 | 17.1% | 1.0 | 1.43 | PASS, enabled |
+| zone: H1 / H4, 07 to 17 UTC | 2 | 1.31 | 15.1% | 0.9 | 0.95 | fail, off |
+| emafib: M15, 07 to 17 UTC | 2 | 1.50 | 12.2% | 0.7 | 1.63 | fail (frequency), off |
+
+Together (M15 strategies in one run, shared limits): London + crossover + smc, test period PF 1.24, +5,656 USD,
+max DD 24.5%; last 6 months PF 1.14. Without the crossover: PF 1.52, DD 12.6% (last 6 months PF 1.69, DD 7.8%).
+The crossover is most of the drawdown and lost money in 2022-10 to 2025-06 (PF 0.86 with London, DD 61%); Nishit
+chose to keep it running. Round 2 had already seen the test period in round 1, so smc and tline are demo forward
+tests, not proven edges.
+
+### Tested
+- `tests/test_telegram_quiet.py` (5), `tests/test_setups.py` (18: no lookahead, window equals full history,
+  prefilter equals evaluator, config validation, real config, live trade label and own risk, own time limit,
+  orchestrator runs each setup once per bar). Full suite 369 passed. `test_dashboard_tls.py::
+  test_dashboard_url_uses_https_and_a_readable_host` fails on this server already on main (it resolves the public IP).
+
+### Then: every target to 1.5R (Nishit: targets too far, trades reverse before reaching them)
+- Checked first. Backtests 2022-10 to 16 Dec 2026: far targets are rarely hit (London 2.5R: 3 of 231 trades; most
+  London trades end on the 12 h limit). About 1 in 5 losers was 0.5R to 1R up before reversing; most losers never
+  got 0.5R. The 2 live losses got 0.31R and 0.02R in favour, so no target would have been reached.
+- Sweep (`reports/tp_sweep.csv`, older data / test period / last 6 months PF at 1.5R vs before): London 1.15 / 1.29 /
+  1.11 vs 1.19 / 1.42 / 1.21; smc 1.05 / 1.18 / 1.05 vs 1.28 / 1.36 / 1.43; tline 1.24 / 1.73 / 1.49 vs 1.46 / 2.19 /
+  1.95; crossover 0.80 / 1.12 / 0.93 vs 0.79 / 1.19 / 1.01. Win rate up a few points, total profit down; smc no longer
+  meets the 1.2 pass mark. An earlier profit lock (+0.6R) did not help either. Shown to Nishit, who chose 1.5R for all.
+- Done: London, crossover, smc, tline, zone, emafib and add-ons at `tp_r: 1.5` (daily minimum already 1.5R). The
+  whole trade now closes at the target before the half close at +1.5R, so the trailing stop rarely runs.
+  `verify` accepts a reward:risk of exactly the minimum (1e-6 tolerance: 1.5R could compute as 1.4999999).
+- Tests: `test_every_target_is_one_and_a_half_r_and_passes_verification`; the add-on test now expects 1.5R.
+
+### Seen in the logs (not changed)
+- 162 Telegram sends failed with "Chat not found" (4 to 11 Dec): check `TELEGRAM_ALLOWED_CHAT_IDS` on the bot PC.
+- fxstreet RSS feeds return 403 and the Federal Reserve feed 404 on every refresh.
+
+---
+
 ## 2026-12-03: Session 20 (daily minimum trade and VPS deployment, merged to main)
 
 ### Done

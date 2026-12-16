@@ -27,7 +27,7 @@ from fxbot.control.confirm import ConfirmError
 from fxbot.control.reads import news_overview
 from fxbot.control.reports import month_of, monthly_report, parse_month
 from fxbot.core.events import Event, Subscription, run_subscriber
-from fxbot.core.notifier import ApprovalCard, should_announce
+from fxbot.core.notifier import ApprovalCard, should_announce_on_telegram
 from fxbot.logging_setup import get_logger
 from fxbot.telegram.logic import (
     e,
@@ -89,6 +89,12 @@ HELP = """<b>Gold Bot commands</b> (SYMBOL is optional and defaults to XAUUSD)
 
 # Approvals answered on these channels update the Telegram card ("already handled by ...").
 OTHER_HUMAN_CHANNELS = ("dashboard", "mt5_panel")
+
+
+def is_trading_day(now: datetime) -> bool:
+    """Monday to Friday in ``now``'s own time zone. Gold does not trade on Saturday or Sunday, so the daily report
+    is skipped then (the monthly report on the 1st still goes out)."""
+    return now.weekday() < 5
 
 
 class TelegramNotifier:
@@ -165,7 +171,7 @@ class TelegramNotifier:
             await self.approval(ApprovalCard.from_dict(ev.data["approval"]))
         elif ev.kind == "approval_resolved":
             await self._approval_resolved_elsewhere(ev)
-        elif should_announce(ev):
+        elif should_announce_on_telegram(ev):
             await self.send(ev.text, ev.level)
 
     async def _approval_resolved_elsewhere(self, ev: Event) -> None:
@@ -230,10 +236,11 @@ class TelegramNotifier:
             if target <= now:
                 target += timedelta(days=1)
             await asyncio.sleep((target - now).total_seconds())
-            try:
-                await self.send(await self._report_text(), is_html=True)
-            except Exception as err:
-                log.warning("daily_report_failed", error=str(err)[:200])
+            if is_trading_day(datetime.now(tz)):  # no daily report on Saturday or Sunday (report time zone)
+                try:
+                    await self.send(await self._report_text(), is_html=True)
+                except Exception as err:
+                    log.warning("daily_report_failed", error=str(err)[:200])
             try:  # on the 1st: last month's report, at most once per month (StateKV marker)
                 month = await send_monthly_if_due(self.orch.db, self.orch.s, datetime.now(tz),
                                                   lambda text: self.send(text, is_html=True))

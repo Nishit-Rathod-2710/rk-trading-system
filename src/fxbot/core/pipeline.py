@@ -28,7 +28,7 @@ from fxbot.ai.memory import load_rows, summarize, trade_memory
 from fxbot.ai.memory import streak as memory_streak
 from fxbot.ai.snapshot import build_snapshot, gold_context, tf_trend, trading_session
 from fxbot.config import Settings
-from fxbot.core.notifier import ApprovalCard, Notifier
+from fxbot.core.notifier import ApprovalCard, Notifier, no_telegram
 from fxbot.core.state import RunState
 from fxbot.indicators import add_indicators
 from fxbot.logging_setup import get_logger
@@ -54,6 +54,8 @@ from fxbot.strategy.research_rules import LondonParams, london_columns, london_e
 from fxbot.strategy.retest import crossover_retest_evaluate, london_retest_evaluate
 from fxbot.strategy.rules import evaluate, trend_direction
 from fxbot.strategy.s5_rules import S5Params, s5_columns, s5_evaluate
+from fxbot.strategy.setups import NAMES as SETUP_NAMES
+from fxbot.strategy.setups import setup_evaluate, setup_params
 from fxbot.strategy.signal import CandidateSignal
 from fxbot.timeutil import server_to_utc, utc_to_server
 from fxbot.trading.executor import MAGIC, Executor
@@ -406,6 +408,44 @@ class Pipeline:
                               + (" at the retest" if sig.context.get("retest") else ""))
         return await self._process(sig, entry, now_utc)
 
+    async def on_bar_close_setup(self, symbol: str, kind: str, now_utc: datetime | None = None) -> Outcome:
+        """One price-action setup of ``strategy.setups`` (smc, zone, tline, emafib), run at each close of its entry
+        bar. Same steps as a main signal after the rules: limits, verification, news, Jev, sizing, mode."""
+        cfg = self.s.strategy.setups.get(kind)
+        now_utc = now_utc or datetime.now(UTC)
+        if cfg is None or not cfg.enabled:
+            return Outcome(symbol, "no_signal", f"{kind}: off")
+        ok, why = self.state.can_open_new_trades(symbol)
+        if not ok:
+            return Outcome(symbol, "skipped", why)
+        block = session_block(utc_to_server(now_utc), self.s.risk.session)
+        if block:
+            return Outcome(symbol, "skipped", block)
+        st = self.s.strategy
+        entry = add_indicators(await self.md.bars(symbol, cfg.entry, BARS), st)
+        trend = add_indicators(await self.md.bars(symbol, cfg.trend, BARS), st)
+        trend = closed_trend_bars(trend, entry.index[-1], cfg.entry, cfg.trend)
+        res = setup_evaluate(symbol, trend, entry, st, cfg.entry, setup_params(kind, cfg))
+        if cfg.filters:
+            res = filters.apply_result(res, trend, entry, st)
+        if res.signal is None:
+            reason = res.reject_reason or ""
+            return Outcome(symbol, "no_signal", reason if reason.startswith(f"{kind}:") else f"{kind}: {reason}")
+        sig = res.signal
+        if self._leg_decided(sig.context.get("leg_id", "")):
+            return Outcome(symbol, "no_signal", f"{kind}: same setup already decided")
+        sig.context["strategy"] = kind
+        sig.reasons[0] = f"{SETUP_NAMES[kind]} ({cfg.entry}/{cfg.trend})"
+        return await self._process(sig, entry, now_utc)
+
+    def _own_risk_pct(self, sig: CandidateSignal) -> float | None:
+        """A strategy's own base risk per trade (crossover or a setup), None = risk.risk_per_trade_pct."""
+        name = self._strategy_of(sig)
+        if name == "crossover":
+            return self.s.strategy.crossover.risk_pct
+        cfg = self.s.strategy.setups.get(name)
+        return cfg.risk_pct if cfg is not None else None
+
     async def on_bar_close_daily_min(self, symbol: str, now_utc: datetime | None = None) -> Outcome:
         """Daily minimum trade (``strategy.daily_min``), run at each entry-bar close after the other strategies.
         Nothing opened yet this server day and the clock is inside the window: a small trend trade (H1 EMA direction,
@@ -471,7 +511,7 @@ class Pipeline:
         return await self._process(sig, entry, now_utc, daily_min=True)
 
     async def _daily_min_report(self, server_day: str, now_utc: datetime) -> None:
-        """Once per server day, after the cutoff: say on Telegram why no trade opened today."""
+        """Once per server day, after the cutoff: note why no trade opened today (dashboard and log, not Telegram)."""
         key = "daily_min_report"
         if (self._kv(key) or {}).get("date") == server_day:
             return
@@ -481,7 +521,8 @@ class Pipeline:
             return
         why = self._dm_blocked.get(server_day) or "no reason recorded (the bot may have started late today)"
         await self.notifier.send(f"No trade opened today ({server_day}). The daily minimum trade was skipped: {why}",
-                                 "warning", kind="info", data={"daily_min": "skipped", "reason": why})
+                                 "warning", kind="info",
+                                 data=no_telegram({"daily_min": "skipped", "reason": why}))
 
     def evaluate(self, symbol: str, trend, entry, etf: str):
         """Run the configured rule set (``strategy.rule_set``) on the closed bars."""
@@ -599,9 +640,9 @@ class Pipeline:
             jev_factor = 0.5 if overruled else min(1.0, jev_factor)
             jev_factor *= sig.context.get("size_factor", 1.0)
             jev_factor *= self.s.strategy.daily_min.risk_pct / self.s.risk.risk_per_trade_pct
-        cx_risk = self.s.strategy.crossover.risk_pct
-        if self._strategy_of(sig) == "crossover" and cx_risk and self.s.risk.risk_per_trade_pct:
-            jev_factor *= cx_risk / self.s.risk.risk_per_trade_pct  # the experiment's own base risk
+        own_risk = self._own_risk_pct(sig)
+        if own_risk and self.s.risk.risk_per_trade_pct:
+            jev_factor *= own_risk / self.s.risk.risk_per_trade_pct  # the strategy's own base risk
         # Sentiment against the trade caps the size (and cancels any raise); otherwise Jev's factor applies.
         factor = jev_factor if sent.factor >= 1 else min(sent.factor, jev_factor)
         if factor > 1:
