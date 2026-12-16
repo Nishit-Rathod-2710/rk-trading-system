@@ -31,7 +31,7 @@ from fxbot.ai.openrouter import OpenRouterClient
 from fxbot.config import PROJECT_ROOT, Secrets, Settings
 from fxbot.control.actions import ControlService
 from fxbot.core.events import Event, EventBus, Subscription, run_subscriber
-from fxbot.core.notifier import ApprovalCard, BusNotifier, Notifier, log_event, should_announce
+from fxbot.core.notifier import ApprovalCard, BusNotifier, Notifier, log_event, no_telegram, should_announce
 from fxbot.core.pipeline import Pipeline
 from fxbot.core.snapshot_service import SnapshotService
 from fxbot.core.state import RunState
@@ -135,7 +135,7 @@ class Orchestrator:
                 await step()
             except Exception as e:
                 log.warning("news_startup_failed", error=str(e)[:200])
-                await self.notifier.send(f"News startup problem: {str(e)[:150]}", "warning")
+                await self.notifier.send(f"News startup problem: {str(e)[:150]}", "warning", data=no_telegram())
         await self.manager.reconcile()
         a = await self.gw.call("account_info")
         await self.notifier.send(
@@ -268,7 +268,7 @@ class Orchestrator:
 
     async def _web_notify(self, text: str, level: str) -> None:
         try:
-            await self.notifier.send(text, level)
+            await self.notifier.send(text, level, data=no_telegram())
         except Exception:  # reporting must not fail the web task either
             pass
 
@@ -311,7 +311,8 @@ class Orchestrator:
                 stat.update(last_error=str(e)[:300], last_error_at=now)
                 log.exception("loop_error", loop=name, error=str(e)[:300])
                 if failures in (1, 5, 20):
-                    await self.notifier.send(f"Error in {name} loop (x{failures}): {str(e)[:200]}", "error")
+                    await self.notifier.send(f"Error in {name} loop (x{failures}): {str(e)[:200]}", "error",
+                                             data=no_telegram({"loop": name}))
             stat.update(last_run_at=datetime.now(UTC), ok=failures == 0)
             try:
                 await asyncio.wait_for(self._stop.wait(), timeout=seconds)
@@ -474,9 +475,9 @@ class Orchestrator:
         if not h.ok and not paused_reason.startswith("watchdog"):
             await self.control.pause("watchdog", "watchdog: " + "; ".join(h.problems))
             await self.notifier.send("SYSTEM PROBLEM: " + "; ".join(h.problems) + ". New entries paused; open "
-                                     "trades keep their broker-side SL/TP.", "critical")
+                                     "trades keep their broker-side SL/TP.", "critical", data=no_telegram())
             if self.s.failsafe.on_failure == "close_all" and connected:
                 await self.control.stop_all("watchdog", "system failure")
         elif h.ok and self.state.paused and paused_reason.startswith("watchdog"):
             await self.control.resume("watchdog")
-            await self.notifier.send("System healthy again: new entries resumed.")
+            await self.notifier.send("System healthy again: new entries resumed.", data=no_telegram())

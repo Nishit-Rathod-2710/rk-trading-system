@@ -109,6 +109,22 @@ def should_announce(ev: Event) -> bool:
     return True
 
 
+# Event data marker for messages the dashboard and the log show but Telegram does not (Nishit, 16 Dec 2026): MT5 and
+# system errors (loop errors, watchdog, dashboard and news startup problems) and the daily-minimum "no trade today"
+# note. Trade problems (Order FAILED, could not close), jump alerts, the kill switch and loss pauses still go out.
+NOT_FOR_TELEGRAM = "not_for_telegram"
+
+
+def no_telegram(data: dict | None = None) -> dict:
+    """``data`` for ``Notifier.send`` that keeps the message off Telegram."""
+    return {**(data or {}), NOT_FOR_TELEGRAM: True}
+
+
+def should_announce_on_telegram(ev: Event) -> bool:
+    """``should_announce`` minus the messages marked with ``no_telegram``."""
+    return should_announce(ev) and not ev.data.get(NOT_FOR_TELEGRAM)
+
+
 async def log_event(ev: Event) -> None:
     """Console / file log subscriber (the old ConsoleNotifier output)."""
     if ev.kind == "approval_created":

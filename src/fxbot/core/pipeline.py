@@ -28,7 +28,7 @@ from fxbot.ai.memory import load_rows, summarize, trade_memory
 from fxbot.ai.memory import streak as memory_streak
 from fxbot.ai.snapshot import build_snapshot, gold_context, tf_trend, trading_session
 from fxbot.config import Settings
-from fxbot.core.notifier import ApprovalCard, Notifier
+from fxbot.core.notifier import ApprovalCard, Notifier, no_telegram
 from fxbot.core.state import RunState
 from fxbot.indicators import add_indicators
 from fxbot.logging_setup import get_logger
@@ -471,7 +471,7 @@ class Pipeline:
         return await self._process(sig, entry, now_utc, daily_min=True)
 
     async def _daily_min_report(self, server_day: str, now_utc: datetime) -> None:
-        """Once per server day, after the cutoff: say on Telegram why no trade opened today."""
+        """Once per server day, after the cutoff: note why no trade opened today (dashboard and log, not Telegram)."""
         key = "daily_min_report"
         if (self._kv(key) or {}).get("date") == server_day:
             return
@@ -481,7 +481,8 @@ class Pipeline:
             return
         why = self._dm_blocked.get(server_day) or "no reason recorded (the bot may have started late today)"
         await self.notifier.send(f"No trade opened today ({server_day}). The daily minimum trade was skipped: {why}",
-                                 "warning", kind="info", data={"daily_min": "skipped", "reason": why})
+                                 "warning", kind="info",
+                                 data=no_telegram({"daily_min": "skipped", "reason": why}))
 
     def evaluate(self, symbol: str, trend, entry, etf: str):
         """Run the configured rule set (``strategy.rule_set``) on the closed bars."""
