@@ -16,7 +16,13 @@ strategy:
   # Branch strategy/breakout: London breakout of the Asian range (strategy C, passed its pre-registered gate on
   # 17 Nov 2026, reports/s3_results.md). DEMO forward test only. pullback = the old EMA + Fibonacci rules.
   rule_set: london
-  london: {trend: trend, sl: range, tp_r: 2.5, end_hour: 16}   # with the H1 trend, stop at range, 2.5R, until 16 UTC (23 Nov 2026 showcase, was 13)
+  # 16 Dec 2026, Nishit: every target to 1.5R (targets were too far, trades reversed before reaching them). Was:
+  # London 2.5R, crossover 2.5R, smc 2R, tline 3R, add-ons 2.5R. With the target at 1.5R the whole trade closes there,
+  # before the half close at +1.5R, so the trailing stop rarely runs. Backtest at 1.5R (older data / test period /
+  # last 6 months PF): London 1.15 / 1.29 / 1.11 (was 1.19 / 1.42 / 1.21), smc 1.05 / 1.18 / 1.05 (was 1.28 / 1.36 /
+  # 1.43), tline 1.24 / 1.73 / 1.49 (was 1.46 / 2.19 / 1.95), crossover 0.80 / 1.12 / 0.93 (was 0.79 / 1.19 / 1.01):
+  # win rate up a little, total profit down (reports/tp_sweep.csv).
+  london: {trend: trend, sl: range, tp_r: 1.5, end_hour: 16}   # with the H1 trend, stop at range, 1.5R, until 16 UTC (23 Nov 2026 showcase, was 13)
   # DEMO EXPERIMENT (18 Nov 2026, Nishit): research rule set J, which FAILED its gate (reports/s5_results.md):
   # EMA 9 crosses SMA 21, 3 ATR stop, 2.5R. Runs next to the London breakout under the same limits and Jev; trades
   # are labelled strategy = crossover.
@@ -26,7 +32,7 @@ strategy:
   # Not tested for profit. After the presentation go back to: entry H1, trend H4, trend_filter true, max_hours 48,
   # risk_pct null.
   # 2 Dec 2026 client rules: risk_pct null, so the crossover uses the normal 2% like London (was 1%).
-  crossover: {enabled: true, entry: M15, trend: H1, pair: "9/21", trend_filter: false, sl_atr: 3.0, tp_r: 2.5,
+  crossover: {enabled: true, entry: M15, trend: H1, pair: "9/21", trend_filter: false, sl_atr: 3.0, tp_r: 1.5,
               max_hours: 12, risk_pct: null}   # risk_pct null = risk.risk_per_trade_pct (2%)
   # 3 Dec 2026, Nishit: demo testing wants at least one trade every server day. If nothing has opened by 12:00 UTC, a
   # small trend trade is placed (H1 EMA 9 vs 36 direction, market entry on M15, stop 1.5 ATR, target 1.5R, risk 0.5%),
@@ -51,27 +57,27 @@ strategy:
       entry: M15
       trend: H1
       filters: true
-      params: {k: 3, zone: ob, mode: any, sl: swing, tp_r: 2.0, hours: [7, 17]}
+      params: {k: 3, zone: ob, mode: any, sl: swing, tp_r: 1.5, hours: [7, 17]}
     tline:    # Trendline breakout and retest, H1 entries with the H4 trend, managed on H1 bars for up to 48 h
       enabled: true
       entry: H1
       trend: H4
       filters: false
       max_hours: 48
-      params: {k: 3, max_bars: 8, sl: swing, tp_r: 3.0, trend: trend}
+      params: {k: 3, max_bars: 8, sl: swing, tp_r: 1.5, trend: trend}
     zone:     # Support / resistance zone bounce (failed: last 6 months PF 0.95), off
       enabled: false
       entry: H1
       trend: H4
       filters: false
       max_hours: 48
-      params: {k: 3, lookback: 80, touches: 3, tol_atr: 0.4, tp_r: 2.5, trend: trend, hours: [7, 17]}
+      params: {k: 3, lookback: 80, touches: 3, tol_atr: 0.4, tp_r: 1.5, trend: trend, hours: [7, 17]}
     emafib:   # EMA bounce in the Fibonacci golden zone (failed: too few trades, buys lose), off
       enabled: false
       entry: M15
       trend: H1
       filters: false
-      params: {k: 5, ema: slow, min_leg_atr: 4.0, tp_r: 2.5, hours: [7, 17]}
+      params: {k: 5, ema: slow, min_leg_atr: 4.0, tp_r: 1.5, hours: [7, 17]}
   # Client indicators (2 Dec 2026): EMA 9 / 36 / 200 on the trend TF (H1) replace EMA 21 / 50 / 200. They drive the
   # London trend check, the add-on trend check and the filters below.
   ema: {fast: 9, slow: 36, trend: 200}
@@ -143,7 +149,7 @@ trade_management:              # 18 Nov meeting: book profit, then ride the move
   breakeven_at_r: 1.5          # stop to breakeven at +1.5R (only if the lock above is off)
   partial: {enabled: true, at_r: 1.5, fraction: 0.5, remove_tp: true}  # book half at +1.5R, rest has no target
   trailing: {enabled: true, atr_mult: 2.5}   # after breakeven: stop trails 2.5 x M15 ATR behind price
-  add_ons: {enabled: true, sl_atr: 2.0, tp_r: 2.5}  # same-direction add-on once all open trades are safe; Jev decides
+  add_ons: {enabled: true, sl_atr: 2.0, tp_r: 1.5}  # 16 Dec 2026: 1.5R (was 2.5R). Same-direction add-on once all open trades are safe; Jev decides
   max_trade_duration_hours: 12
   exit_on_supertrend_flip: false
 

@@ -107,12 +107,35 @@ def test_real_config_runs_the_two_setups_that_passed():
     on = {k: c for k, c in s.strategy.setups.items() if c.enabled}
     assert set(on) == {"smc", "tline"}
     assert su.setup_params("smc", on["smc"]) == su.SetupParams("smc", k=3, zone="ob", mode="any", sl="swing",
-                                                               tp_r=2.0, hours=(7, 17))
+                                                               tp_r=1.5, hours=(7, 17))
     assert on["smc"].filters and (on["smc"].entry, on["smc"].trend) == ("M15", "H1")
-    assert su.setup_params("tline", on["tline"]) == su.SetupParams("tline", k=3, max_bars=8, sl="swing", tp_r=3.0,
+    assert su.setup_params("tline", on["tline"]) == su.SetupParams("tline", k=3, max_bars=8, sl="swing", tp_r=1.5,
                                                                    trend="trend")
     assert (on["tline"].entry, on["tline"].trend, on["tline"].max_hours) == ("H1", "H4", 48)
     assert s.strategy.crossover.enabled  # Nishit, 16 Dec 2026: the crossover keeps running
+
+
+def test_every_target_is_one_and_a_half_r_and_passes_verification():
+    """16 Dec 2026, Nishit: all targets 1.5R. A target of exactly the 1.5 minimum must not fail on rounding."""
+    from conftest import real_load_settings
+    from test_live import symbol_ns
+
+    from fxbot.mt5.market_data import SymbolSpec
+    from fxbot.risk.verification import verify
+
+    s, _ = real_load_settings()
+    st = s.strategy
+    targets = [st.london.tp_r, st.crossover.tp_r, st.daily_min.tp_r, s.trade_management.add_ons.tp_r,
+               *(su.setup_params(k, c).tp_r for k, c in st.setups.items())]
+    assert targets == [1.5] * len(targets) and s.risk.min_reward_risk == 1.5
+    spec = SymbolSpec.from_info(symbol_ns("XAUUSD", 2, 0.01, 100, "XAU", "USD", tick_value=1.0))
+    bad = 0
+    for entry, risk in ((3788.49, 29.6628581695634), (3783.71, 10.376339963108), (4321.07, 13.37)):
+        sig = CandidateSignal("XAUUSD", "M15", "buy", pd.Timestamp("2026-12-16", tz="UTC"), entry, entry - risk,
+                              entry + 1.5 * risk, 10.0, 1.0, [], {}, {"opposing_sr": None})
+        v = verify(sig, spec, s.risk, 20, None)
+        bad += any("reward:risk" in f for f in v.failures)
+    assert bad == 0
 
 
 async def test_live_setup_opens_a_labelled_trade_with_its_own_risk(env, monkeypatch):  # noqa: F811

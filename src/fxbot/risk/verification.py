@@ -86,7 +86,7 @@ def verify(
     if min_sl_price and 0 < risk < min_sl_price:
         v.failures.append(f"stop distance {risk:.5g} below the {min_sl_price} minimum in price")
 
-    if sig.reward_risk < cfg.min_reward_risk:
+    if sig.reward_risk < cfg.min_reward_risk - 1e-6:  # a target of exactly the minimum (1.5R) passes despite rounding
         v.failures.append(f"reward:risk {sig.reward_risk:.2f} below {cfg.min_reward_risk}")
 
     sr = sig.context.get("opposing_sr")

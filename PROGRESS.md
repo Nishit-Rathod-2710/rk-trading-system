@@ -106,6 +106,19 @@ tests, not proven edges.
   orchestrator runs each setup once per bar). Full suite 369 passed. `test_dashboard_tls.py::
   test_dashboard_url_uses_https_and_a_readable_host` fails on this server already on main (it resolves the public IP).
 
+### Then: every target to 1.5R (Nishit: targets too far, trades reverse before reaching them)
+- Checked first. Backtests 2022-10 to 16 Dec 2026: far targets are rarely hit (London 2.5R: 3 of 231 trades; most
+  London trades end on the 12 h limit). About 1 in 5 losers was 0.5R to 1R up before reversing; most losers never
+  got 0.5R. The 2 live losses got 0.31R and 0.02R in favour, so no target would have been reached.
+- Sweep (`reports/tp_sweep.csv`, older data / test period / last 6 months PF at 1.5R vs before): London 1.15 / 1.29 /
+  1.11 vs 1.19 / 1.42 / 1.21; smc 1.05 / 1.18 / 1.05 vs 1.28 / 1.36 / 1.43; tline 1.24 / 1.73 / 1.49 vs 1.46 / 2.19 /
+  1.95; crossover 0.80 / 1.12 / 0.93 vs 0.79 / 1.19 / 1.01. Win rate up a few points, total profit down; smc no longer
+  meets the 1.2 pass mark. An earlier profit lock (+0.6R) did not help either. Shown to Nishit, who chose 1.5R for all.
+- Done: London, crossover, smc, tline, zone, emafib and add-ons at `tp_r: 1.5` (daily minimum already 1.5R). The
+  whole trade now closes at the target before the half close at +1.5R, so the trailing stop rarely runs.
+  `verify` accepts a reward:risk of exactly the minimum (1e-6 tolerance: 1.5R could compute as 1.4999999).
+- Tests: `test_every_target_is_one_and_a_half_r_and_passes_verification`; the add-on test now expects 1.5R.
+
 ### Seen in the logs (not changed)
 - 162 Telegram sends failed with "Chat not found" (4 to 11 Dec): check `TELEGRAM_ALLOWED_CHAT_IDS` on the bot PC.
 - fxstreet RSS feeds return 403 and the Federal Reserve feed 404 on every refresh.

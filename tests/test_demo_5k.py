@@ -327,7 +327,7 @@ async def test_add_on_candidate_only_when_open_trades_are_safe(env):  # noqa: F8
     pos.sl = pos.price_open + 0.0001  # now safe
     sig = await p.addon_candidate("EURUSD", up, entry)
     assert sig is not None and sig.direction == "buy" and sig.context["add_on"]
-    assert sig.sl == pytest.approx(sig.entry - 2.0 * 0.001) and sig.reward_risk == pytest.approx(2.5)
+    assert sig.sl == pytest.approx(sig.entry - 2.0 * 0.001) and sig.reward_risk == pytest.approx(1.5)  # 16 Dec: 1.5R
     down = up.assign(close=[1.0, 1.0, 1.0], ema_fast=1.0, ema_slow=1.05)
     assert await p.addon_candidate("EURUSD", down, entry) is None  # trend turned
 
