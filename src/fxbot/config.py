@@ -124,6 +124,21 @@ class CrossoverCfg(BaseModel):
     risk_pct: float | None = Field(None, gt=0)  # None = risk.risk_per_trade_pct
 
 
+class SetupCfg(BaseModel):
+    """One price-action setup of strategy/setups.py (16 Dec 2026, multi-strategy): smc, zone, tline or emafib. Runs
+    next to the London breakout and the crossover, at each close of its ``entry`` bar, under the same limits,
+    verification, news blackout and Jev; its trades carry ``Trade.strategy`` = the setup's name. ``params`` are
+    ``SetupParams`` fields (k, lookback, max_bars, tp_r, sl, zone, mode, touches, tol_atr, ema, min_leg_atr, trend,
+    sl_buf_atr, min_sl_atr, hours as [start, end] UTC)."""
+    enabled: bool = False
+    entry: Timeframe = "M15"
+    trend: Timeframe = "H1"
+    filters: bool = False  # also the client EMA / MACD / RSI checks (strategy.filters)
+    risk_pct: float | None = Field(None, gt=0)  # None = risk.risk_per_trade_pct
+    max_hours: float | None = Field(None, gt=0)  # None = trade_management.max_trade_duration_hours
+    params: dict = Field(default_factory=dict)
+
+
 class DailyMinCfg(BaseModel):
     """Daily minimum trade (3 Dec 2026, Nishit): demo testing wants at least one trade a server day. When nothing
     has opened by ``after_utc_hour``, a small trend trade (H1 EMA direction, market entry, ATR stop) is placed on a
@@ -150,6 +165,7 @@ class StrategyCfg(BaseModel):
     london: LondonCfg = LondonCfg()
     crossover: CrossoverCfg = CrossoverCfg()
     daily_min: DailyMinCfg = DailyMinCfg()
+    setups: dict[str, SetupCfg] = Field(default_factory=dict)  # smc | zone | tline | emafib
     ema: EmaCfg = EmaCfg()
     filters: IndicatorFilterCfg = IndicatorFilterCfg()
     retest: RetestCfg = RetestCfg()
@@ -164,6 +180,14 @@ class StrategyCfg(BaseModel):
     min_sl_price: float | None = Field(None, ge=0)  # optional floor on the stop distance in price (USD for gold)
     min_trend_slope_atr: float = Field(0.0, ge=0)  # trend-strength filter, 0 = off
     trend_slope_bars: int = Field(10, ge=1)
+
+    @model_validator(mode="after")
+    def _setups_known(self):
+        from fxbot.strategy.setups import setup_params  # here: strategy.setups imports this module
+
+        for kind, cfg in self.setups.items():
+            setup_params(kind, cfg)  # raises on an unknown setup or parameter
+        return self
 
 
 class CooldownCfg(BaseModel):

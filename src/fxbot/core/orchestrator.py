@@ -339,6 +339,7 @@ class Orchestrator:
             log.info("bar_closed", symbol=sym, bar=str(last_closed), outcome=outcome.status, reason=outcome.reason,
                      manage=actions)
             await self._crossover_bar(sym)
+            await self._setup_bars(sym)
             await self._daily_min_bar(sym)
 
     async def _daily_min_bar(self, sym: str) -> None:
@@ -350,6 +351,24 @@ class Orchestrator:
             self.bus.publish(Event("signal_skipped", f"{sym} daily minimum trade skipped: {outcome.reason}", "info",
                                    {"symbol": sym, "signal_id": outcome.signal_id, "reason": outcome.reason}))
         log.info("daily_min_bar", symbol=sym, outcome=outcome.status, reason=outcome.reason)
+
+    async def _setup_bars(self, sym: str) -> None:
+        """Price-action setups (``strategy.setups``): each one at the close of its own entry bar."""
+        for kind, cfg in self.s.strategy.setups.items():
+            if not cfg.enabled:
+                continue
+            rates = await self.gw.call("copy_rates_from_pos", sym, TIMEFRAMES[cfg.entry], 1, 1)
+            if rates is None or len(rates) == 0:
+                continue
+            last = rates_to_frame(rates).index[-1]
+            if not self.tracker.update(sym, f"setup:{kind}:{cfg.entry}", last):
+                continue
+            outcome = await self.pipeline.on_bar_close_setup(sym, kind)
+            if outcome.status == "skipped" and outcome.signal_id is not None:
+                self.bus.publish(Event("signal_skipped", f"{sym} {kind} signal skipped: {outcome.reason}", "info",
+                                       {"symbol": sym, "signal_id": outcome.signal_id, "reason": outcome.reason}))
+            log.info("setup_bar_closed", symbol=sym, setup=kind, bar=str(last), outcome=outcome.status,
+                     reason=outcome.reason)
 
     async def _crossover_bar(self, sym: str) -> None:
         """Crossover experiment: evaluate at each close of its entry bar (checked right after the M15 close)."""

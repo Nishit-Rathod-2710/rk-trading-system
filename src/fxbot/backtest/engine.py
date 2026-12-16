@@ -419,7 +419,7 @@ class Backtester:
                     if action == "skip":
                         decisions["skipped by gate"] += 1
                         continue
-                factor = 0.5 if action == "half" else 1.0
+                factor = (0.5 if action == "half" else 1.0) * sig.context.get("size_factor", 1.0)
                 pending[sym] = (sig, factor, equity, action)
 
             # Portfolio checks after the bar

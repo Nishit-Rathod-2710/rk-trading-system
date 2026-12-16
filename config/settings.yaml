@@ -34,6 +34,44 @@ strategy:
   # lot cap, 3 trades a day, the 5% day loss, the 2-in-a-row and 5-a-week loss stops and the kill switch still
   # apply, and Jev may only shrink it (unless it rates the news risk high). Those are the "critical" skips.
   daily_min: {enabled: true, after_utc_hour: 12, until_utc_hour: 20, risk_pct: 1.0, sl_atr: 1.5, tp_r: 1.5}  # 11 Dec 2026: 0.5 to 1.0, week of 4 Dec: 0.01 lot risked 18 to 27 USD, over the 6 to 12 USD budget
+  # 16 Dec 2026, Nishit: several strategies at once (strategy/setups.py, research in scripts/multi_research.py,
+  # reports/multi*_preregistration.md). Each runs at the close of its own entry bar next to London and the
+  # crossover, under the same limits, news blackout and Jev; trades carry strategy = smc / tline / zone / emafib.
+  # Backtest without Jev and news, 2% risk, live management. Round 1 (all day, M15 / H1): none passed. Round 2
+  # (London + New York hours, H4 trend, H1 entries) chose on 2022-10 to 2025-06 and tested 2025-07 to 16 Dec 2026:
+  #   tline  PASS: test PF 2.19, max DD 10%, 0.9 trades a week, last 6 months PF 1.96
+  #   smc    PASS: test PF 1.36, max DD 17%, 1.0 a week, last 6 months PF 1.43
+  #   zone   fail: test PF 1.31 but last 6 months PF 0.95;  emafib  fail: 0.7 trades a week, buys lose
+  # Round 2 had already seen the test period in round 1, so these are demo forward tests, not proven edges.
+  # params: k swing strength, sl stop (zone / swing / retest), tp_r target in R, hours UTC entry window,
+  # trend "trend" = only with the trend TF; filters = the client EMA / MACD / RSI checks below.
+  setups:
+    smc:      # Smart money: structure break (BOS / CHoCH), entry on the pullback into its order block
+      enabled: true
+      entry: M15
+      trend: H1
+      filters: true
+      params: {k: 3, zone: ob, mode: any, sl: swing, tp_r: 2.0, hours: [7, 17]}
+    tline:    # Trendline breakout and retest, H1 entries with the H4 trend, managed on H1 bars for up to 48 h
+      enabled: true
+      entry: H1
+      trend: H4
+      filters: false
+      max_hours: 48
+      params: {k: 3, max_bars: 8, sl: swing, tp_r: 3.0, trend: trend}
+    zone:     # Support / resistance zone bounce (failed: last 6 months PF 0.95), off
+      enabled: false
+      entry: H1
+      trend: H4
+      filters: false
+      max_hours: 48
+      params: {k: 3, lookback: 80, touches: 3, tol_atr: 0.4, tp_r: 2.5, trend: trend, hours: [7, 17]}
+    emafib:   # EMA bounce in the Fibonacci golden zone (failed: too few trades, buys lose), off
+      enabled: false
+      entry: M15
+      trend: H1
+      filters: false
+      params: {k: 5, ema: slow, min_leg_atr: 4.0, tp_r: 2.5, hours: [7, 17]}
   # Client indicators (2 Dec 2026): EMA 9 / 36 / 200 on the trend TF (H1) replace EMA 21 / 50 / 200. They drive the
   # London trend check, the add-on trend check and the filters below.
   ema: {fast: 9, slow: 36, trend: 200}
