@@ -58,21 +58,29 @@ class LiveManager:
         self.protected: set[str] = set()  # news events whose pre-event protection already ran
 
     def _own_management(self, strategy: str | None) -> tuple[str, float] | None:
-        """(entry TF, time limit in hours) for a strategy managed on its own bars: the crossover, or a setup whose
+        """(entry TF, time limit in hours) for a strategy managed on its own bars: a crossover, or a setup whose
         entry TF or time limit differs from the main ones. None = the main entry TF and trade_management."""
-        if strategy == "crossover":
-            cx = self.s.strategy.crossover
+        cx = self.s.strategy.crossovers.get(strategy or "")
+        if cx is not None:
             return cx.entry, cx.max_hours
         cfg = self.s.strategy.setups.get(strategy or "")
         if cfg is None or (cfg.entry == self.s.timeframes.entry and cfg.max_hours is None):
             return None
         return cfg.entry, cfg.max_hours or self.s.trade_management.max_trade_duration_hours
 
-    async def manage_symbol(self, symbol: str, now_utc: datetime | None = None) -> list[str]:
-        """Run at an entry-timeframe bar close for ``symbol``. Returns a list of actions taken."""
+    async def manage_symbol(self, symbol: str, now_utc: datetime | None = None,
+                            strategy: str | None = None) -> list[str]:
+        """Run at an entry-timeframe bar close for ``symbol``. Returns a list of actions taken. ``strategy``: only
+        that strategy's trades, at the close of its own faster bar (M5) between two main bars, rules only: Jev
+        reviews every trade at the main bar close."""
         now_utc = now_utc or datetime.now(UTC)
         actions = []
         positions = [p for p in await self.ex.our_positions() if p.symbol == symbol]
+        if positions and strategy is not None:
+            with self.db.session() as s:
+                mine = set(s.scalars(select(Trade.ticket).where(Trade.strategy == strategy,
+                                                                Trade.closed_at.is_(None))).all())
+            positions = [p for p in positions if p.ticket in mine]
         if not positions:
             return actions
         spec: SymbolSpec = await self.spec_lookup(symbol)
@@ -120,7 +128,7 @@ class LiveManager:
                 actions.append(await self._move_sl(p, symbol, spec, d.new_sl, p.tp, d.sl_reason or "", now_utc))
             else:
                 review[p.ticket] = (p, pos, direction, p_bar)
-        if review and self.jev is not None and self.s.ai.jev_enabled and self.s.ai.manage.enabled:
+        if review and strategy is None and self.jev is not None and self.s.ai.jev_enabled and self.s.ai.manage.enabled:
             actions += await self._jev_review(symbol, review, bar, spec, tick, spread, now_utc)
         return actions
 

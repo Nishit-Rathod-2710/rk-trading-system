@@ -139,6 +139,11 @@ def crossover_leg(symbol: str, src_day: str, side: str) -> str:
     return f"{symbol}:s5cross:{src_day}:{side}"
 
 
+def cross_bar_leg(symbol: str, name: str, cross_bar, side: str) -> str:
+    """One decision per cross (``one_per_day: false``): ``cross_bar`` is the open time of the bar that crossed."""
+    return f"{symbol}:{name}:{pd.Timestamp(cross_bar):%Y%m%d%H%M}:{side}"
+
+
 def crossover_retest_masks(e: pd.DataFrame, params: S5Params, rt: RetestCfg, armed: dict | None = None):
     """``e`` has ``s5_columns``. Retest of the pair's fast EMA after the cross."""
     raw_l, raw_s = s5_masks(e, params)
@@ -177,7 +182,8 @@ def crossover_retest_evaluate(symbol, trend_df, entry_df, cfg: StrategyCfg, entr
                     "server time",
                     f"Retest: came back to the fast EMA {fast:.2f} and closed back {'above' if is_long else 'below'}"
                     " it", f"trend TF {tdir}", f"SL {p.sl_atr} ATR, TP {p.tp_r}R"],
-                   crossover_leg(symbol, src_day, d), {"s5": "cross", "retest": True, "retest_level": fast})
+                   crossover_leg(symbol, src_day, d), {"s5": "cross", "retest": True, "retest_level": fast,
+                                                       "cross_bar": w.index[int(src[-1])].isoformat()})
 
 
 def crossover_retest_prefilter(e: pd.DataFrame, params: S5Params, rt: RetestCfg) -> np.ndarray:
@@ -185,5 +191,6 @@ def crossover_retest_prefilter(e: pd.DataFrame, params: S5Params, rt: RetestCfg)
     return lg | sh
 
 
-__all__ = ["crossover_leg", "crossover_retest_evaluate", "crossover_retest_masks", "crossover_retest_prefilter",
-           "london_leg", "london_retest_evaluate", "london_retest_masks", "london_retest_prefilter", "retest_masks"]
+__all__ = ["cross_bar_leg", "crossover_leg", "crossover_retest_evaluate", "crossover_retest_masks",
+           "crossover_retest_prefilter", "london_leg", "london_retest_evaluate", "london_retest_masks",
+           "london_retest_prefilter", "retest_masks"]

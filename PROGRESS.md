@@ -53,11 +53,28 @@ Session 12 below. Tests: **239 passed**, ruff clean.
 
 ---
 
+## 2026-12-24: Session 24 (M5 crossover on the demo bot, manual trades without the 0.01 cap)
+
+Nishit: "yes, add the M5 rule to the demo bot. Also remove the cap of 0.01 lot on manual trade". Loss stops unchanged.
+
+- **`strategy.crossover_m5`**: EMA 21 / SMA 50 cross on M5, entry at the retest, 3 ATR stop, 1.5R, 12 h limit, 0.01 lot, no
+  EMA / MACD / RSI or H1 trend checks (the version that passed). Same limits, news blackout, spread check and Jev as the
+  other rules. New options on both crossovers: `filters`, `one_per_day` (false = one decision per cross).
+- **Timing**: `check_bars` now looks at the M5 bar on every check, not only at M15 closes. Its trades are managed on M5
+  bars (rules only); Jev reviews them at the M15 close with the others. Shown under Pending orders too.
+- **Manual trades**: `risk.manual_max_lots: 0.5` (dashboard and Telegram), the client's hard limit as before; the 0.1 lot per
+  1,000 USD and 2% risk limits still apply. The bot itself stays at `risk.max_lots: 0.01`, add-ons included.
+- **Backtest next to the live rules** (`scripts/m5_live_combo.py`, live limits, no Jev / news / add-ons / daily minimum),
+  May to Dec 2026: 1.0 to 2.4 trades a day, PF 1.09 to 1.35, net +207 to +1,152 USD, max drop 339 to 235 USD. Aug 2025
+  to Apr 2026: PF 1.35 to 1.19, net unchanged (+808 USD). A demo forward test, not a proven edge (see Session 23).
+- Tests: 390 passed, 1 failed (the same old dashboard address test). The live evaluator on the last 600 bars gave the
+  backtest's signals at all 400 sampled real M5 bars. **Not on the VPS until it is deployed.**
+
 ## 2026-12-24: Session 23 (0.01 lot cap, M5 backtest)
 
 Nishit: "start task 2 with the 0.01 lot cap and M5 backtest". Live entries and the loss stops are unchanged.
 
-- **0.01 lot**: `risk.max_lots` 0.5 to 0.01 (every trade, add-ons and manual trades included). The 0.5 hard limit stays.
+- **0.01 lot**: `risk.max_lots` 0.5 to 0.01 (every trade, add-ons and manual trades included; manual trades freed again in Session 24). The 0.5 hard limit stays.
   Not on the VPS yet: deploy, or set "Max lots per trade" to 0.01 on the dashboard Settings page.
 - **M5 history**: STARTRADER demo, 28 Jul 2025 to 23 Dec 2026 (the terminal keeps 100,000 bars), in `data/history_m5`.
 - **`scripts/m5_research.py`** (pass mark fixed first in `reports/m5_preregistration.md`; train Aug 2025 to Apr 2026, test

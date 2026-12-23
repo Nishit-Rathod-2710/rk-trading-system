@@ -26,7 +26,7 @@ def _load_settings_for_tests(*args, **kwargs):
     r = s.risk
     r.risk_per_trade_pct, r.max_daily_loss_pct, r.max_total_drawdown_pct = 1.0, 3.0, 10.0
     r.max_total_open_risk_pct = 3.0
-    r.max_lots = None
+    r.max_lots = r.manual_max_lots = None
     h.max_lots_max = None
     tm.trailing.enabled, tm.trailing.atr_mult = False, 1.5
     tm.partial.enabled = tm.add_ons.enabled = False
@@ -35,6 +35,7 @@ def _load_settings_for_tests(*args, **kwargs):
     s.news.protect_open_trades.enabled = False
     s.backtest.initial_balance = 100_000
     s.strategy.crossover.enabled = False  # demo experiment, tested in test_demo_5k.py
+    s.strategy.crossover_m5.enabled = False  # 24 Dec 2026, tested in test_crossover_m5.py
     s.strategy.daily_min.enabled = False  # daily minimum trade (3 Dec 2026), tested in test_daily_min.py
     for setup in s.strategy.setups.values():  # price-action setups (16 Dec 2026), tested in test_setups.py
         setup.enabled = False

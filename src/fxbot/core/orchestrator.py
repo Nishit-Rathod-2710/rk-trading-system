@@ -328,6 +328,7 @@ class Orchestrator:
                 continue
             last_closed = rates_to_frame(rates).index[-1]
             if not self.tracker.update(sym, tf, last_closed):
+                await self._fast_crossover_bar(sym, managed=False)
                 continue
             await self._refresh_atr(sym)
             actions = await self.manager.manage_symbol(sym)
@@ -340,6 +341,7 @@ class Orchestrator:
                      manage=actions)
             await self._crossover_bar(sym)
             await self._setup_bars(sym)
+            await self._fast_crossover_bar(sym, managed=True)
             await self._daily_min_bar(sym)
 
     async def _daily_min_bar(self, sym: str) -> None:
@@ -370,22 +372,33 @@ class Orchestrator:
             log.info("setup_bar_closed", symbol=sym, setup=kind, bar=str(last), outcome=outcome.status,
                      reason=outcome.reason)
 
-    async def _crossover_bar(self, sym: str) -> None:
-        """Crossover experiment: evaluate at each close of its entry bar (checked right after the M15 close)."""
-        cx = self.s.strategy.crossover
-        if not cx.enabled:
+    async def _fast_crossover_bar(self, sym: str, managed: bool) -> None:
+        """``strategy.crossover_m5``: its bars close between the main entry bars, so it is looked at on every check.
+        Its open trades are managed first, on the same bar (``managed``: the main bar close just did that)."""
+        name = "crossover_m5"
+        await self._crossover_bar(sym, name, manage=not managed)
+
+    async def _crossover_bar(self, sym: str, name: str = "crossover", manage: bool = False) -> None:
+        """A crossover strategy: evaluated at each close of its own entry bar. ``manage``: first apply the stop rules
+        to its open trades (also when the strategy was switched off meanwhile)."""
+        cx = self.s.strategy.crossovers[name]
+        if not cx.enabled and not manage:
             return
         rates = await self.gw.call("copy_rates_from_pos", sym, TIMEFRAMES[cx.entry], 1, 1)
         if rates is None or len(rates) == 0:
             return
         last = rates_to_frame(rates).index[-1]
-        if not self.tracker.update(sym, f"cx:{cx.entry}", last):
+        if not self.tracker.update(sym, f"{name}:{cx.entry}", last):
             return
-        outcome = await self.pipeline.on_bar_close_crossover(sym)
+        actions = await self.manager.manage_symbol(sym, strategy=name) if manage else []
+        if not cx.enabled:
+            return
+        outcome = await self.pipeline.on_bar_close_crossover(sym, name=name)
         if outcome.status == "skipped" and outcome.signal_id is not None:
-            self.bus.publish(Event("signal_skipped", f"{sym} crossover signal skipped: {outcome.reason}", "info",
+            self.bus.publish(Event("signal_skipped", f"{sym} {name} signal skipped: {outcome.reason}", "info",
                                    {"symbol": sym, "signal_id": outcome.signal_id, "reason": outcome.reason}))
-        log.info("crossover_bar_closed", symbol=sym, bar=str(last), outcome=outcome.status, reason=outcome.reason)
+        log.info("crossover_bar_closed", symbol=sym, strategy=name, bar=str(last), outcome=outcome.status,
+                 reason=outcome.reason, manage=actions)
 
     async def check_kill_switch(self) -> None:
         req = self.panel.take_stop_request() if self.panel else None

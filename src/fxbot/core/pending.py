@@ -27,7 +27,7 @@ from fxbot.storage.models import Signal
 from fxbot.strategy import filters
 from fxbot.strategy.alignment import closed_trend_bars
 from fxbot.strategy.research_rules import ASIA_END_HOUR, LondonParams, london_columns
-from fxbot.strategy.retest import crossover_leg, crossover_retest_masks, london_leg, london_retest_masks
+from fxbot.strategy.retest import cross_bar_leg, crossover_leg, crossover_retest_masks, london_leg, london_retest_masks
 from fxbot.strategy.rules import trend_direction
 from fxbot.strategy.s5_rules import S5Params, s5_columns
 from fxbot.strategy.setups import NAMES as SETUP_NAMES
@@ -140,8 +140,8 @@ class PendingView:
             london_leg(symbol, day, "up" if up else "down"), decided, checks, equity, budget, day=day,
             hours=(ASIA_END_HOUR, prm.end_hour))
 
-    async def _crossover(self, symbol, cache, decided, equity, budget) -> dict | None:
-        st, cx = self.s.strategy, self.s.strategy.crossover
+    async def _crossover(self, symbol, name, cx, cache, decided, equity, budget) -> dict | None:
+        st = self.s.strategy
         if not cx.enabled or not st.retest.enabled:
             return None
         base, trend = await self._frames(symbol, cx.entry, cx.trend, cache)
@@ -156,11 +156,13 @@ class PendingView:
         level, atr = float(last[f"cx_f_{cx.pair}"]), float(last["atr"])
         against = cx.trend_filter and trend_direction(trend, st) != ("up" if up else "down")
         checks = [f"Blocked for now: against the {cx.trend} trend" if against else None,
-                  self._check("buy" if up else "sell", trend, base)]
+                  self._check("buy" if up else "sell", trend, base) if cx.filters else None]
+        side, src = "up" if up else "down", armed["src"]
+        leg = (crossover_leg(symbol, str(w["utc_day"].iloc[src]), side) if cx.one_per_day else
+               cross_bar_leg(symbol, name, w.index[src], side))
         return await self._waiting(
-            symbol, f"EMA / SMA {cx.pair} crossover", "crossover", cx.entry, w, armed, level,
-            level - armed["side"] * cx.sl_atr * atr, cx.tp_r, st.retest.max_bars,
-            crossover_leg(symbol, str(w["utc_day"].iloc[armed["src"]]), "up" if up else "down"), decided, checks,
+            symbol, f"EMA / SMA {cx.pair} crossover", name, cx.entry, w, armed, level,
+            level - armed["side"] * cx.sl_atr * atr, cx.tp_r, st.retest.max_bars, leg, decided, checks,
             equity, budget, own_risk=cx.risk_pct)
 
     async def _setup(self, symbol, kind, cfg, cache, decided, equity, budget) -> dict | None:
@@ -244,7 +246,8 @@ class PendingView:
             cache: dict = {}
             decided = self._decided()
             await add("London breakout", self._london(symbol, cache, decided, equity, budget))
-            await add("Crossover", self._crossover(symbol, cache, decided, equity, budget))
+            for name, cx in self.s.strategy.crossovers.items():
+                await add(f"Crossover {cx.entry}", self._crossover(symbol, name, cx, cache, decided, equity, budget))
             for kind, cfg in self.s.strategy.setups.items():
                 if cfg.enabled:
                     await add(kind, self._setup(symbol, kind, cfg, cache, decided, equity, budget))
