@@ -189,8 +189,8 @@ def test_gold_config_values_and_hard_limits():
     assert s.mode == "auto" and s.display_name == "Gold Bot" and s.symbols == ["XAUUSD"]
     assert s.account_type == "demo" and s.allow_live is False
     assert (r.max_open_positions, r.max_positions_per_symbol, r.max_total_open_risk_pct) == (6, 6, 5.0)
-    # 5,000 USD demo, client rules of 2 Dec 2026: 2% risk, Jev up to 2.5%, never above 0.5 lot, 5% day / 30% total
-    assert (r.risk_per_trade_pct, s.ai.max_risk_pct, r.max_lots, r.max_lots_per_1000_equity) == (2.0, 2.5, 0.5, 0.1)
+    # 5,000 USD demo, client rules of 2 Dec 2026: 2% risk, Jev up to 2.5%, 5% day / 30% total; 0.01 lot (24 Dec)
+    assert (r.risk_per_trade_pct, s.ai.max_risk_pct, r.max_lots, r.max_lots_per_1000_equity) == (2.0, 2.5, 0.01, 0.1)
     assert (r.max_daily_loss_pct, r.max_total_drawdown_pct, s.backtest.initial_balance) == (5.0, 30.0, 5000)
     assert (r.max_trades_per_day, r.max_losses_in_row_per_day, r.max_losses_per_week) == (8, 3, 8)
     assert (h.risk_per_trade_pct_max, h.max_lots_max) == (None, 0.5)  # ceilings removed 11 Dec 2026

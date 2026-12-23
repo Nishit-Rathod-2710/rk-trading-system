@@ -53,6 +53,26 @@ Session 12 below. Tests: **239 passed**, ruff clean.
 
 ---
 
+## 2026-12-24: Session 23 (0.01 lot cap, M5 backtest)
+
+Nishit: "start task 2 with the 0.01 lot cap and M5 backtest". Live entries and the loss stops are unchanged.
+
+- **0.01 lot**: `risk.max_lots` 0.5 to 0.01 (every trade, add-ons and manual trades included). The 0.5 hard limit stays.
+  Not on the VPS yet: deploy, or set "Max lots per trade" to 0.01 on the dashboard Settings page.
+- **M5 history**: STARTRADER demo, 28 Jul 2025 to 23 Dec 2026 (the terminal keeps 100,000 bars), in `data/history_m5`.
+- **`scripts/m5_research.py`** (pass mark fixed first in `reports/m5_preregistration.md`; train Aug 2025 to Apr 2026, test
+  May to Dec 2026; no Jev, no news blackout; 0.20 USD spread floor plus slippage; 0.01 lot). The mask signals were
+  checked against the live evaluators: 0 mismatches on 1,500 bars.
+  - 65 rule settings at 1R and 1.5R: only the EMA 21 / SMA 50 cross with retest (3 ATR stop, no filters) passes, at
+    both targets (test PF 1.25 / 1.27, 2.8 a day). Weak evidence: best of 65, t about 2, train and test results of the
+    settings are unrelated (correlation 0.02), and on M15 from Oct 2022 to Jul 2025 the same rule loses (PF 0.95).
+  - Best five rules together at 1.5R, trades a day / test PF: 3.2 / 1.11 under the live limits (last 3 months 0.80), 8.4 /
+    1.04 without the loss stops, 14.2 / 1.06 also without entry spacing and same direction only (about break-even).
+  - Every rule together without the loss stops: 19.5 a day, test PF 1.01. 1.5R did better than 1R in most sets.
+  - The weekly stop is what caps the count: 8 losses a week at about 50% wins is about 16 trades a week, 3 a day.
+  - The live M15 crossover also allows only one buy and one sell decision a day (`crossover_leg` is per day).
+- Tests: 384 passed, 1 failed (`test_dashboard_url_uses_https_and_a_readable_host`, failing before this work too).
+
 ## 2026-12-23: Session 22 (report exports, pending orders; branch `feature/report-exports-pending-orders`)
 
 - **Export menu** on the Trades page: PDF, Word, Excel or CSV of the period on screen (`dashboard/exports.py`, built in a
