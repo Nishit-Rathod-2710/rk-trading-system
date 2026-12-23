@@ -811,8 +811,15 @@ html.entering #view > *:nth-child(3) { animation-delay: .22s; }
 }
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 
-/* ---------- theme menu ---------- */
-.theme-wrap { position: relative; }
+/* ---------- menus (theme, export) ---------- */
+.theme-wrap, .menu-wrap { position: relative; }
+.page-head:has(.menu-wrap) { position: relative; z-index: 5; } /* the open menu lies over the cards below */
+.btn.has-caret::before {
+  content: ""; order: 1; width: 7px; height: 7px; margin: -4px 0 0 2px; border: solid currentColor; border-width: 0 1.5px 1.5px 0;
+  rotate: 45deg;
+}
+.pending-note { margin: 0; padding: 12px 20px; }
+.pending-status { display: inline-block; min-width: 200px; max-width: 380px; white-space: normal; }
 .menu {
   position: absolute; right: 0; top: calc(100% + 8px); z-index: 50; min-width: 224px; padding: 6px;
   display: grid; gap: 2px; background: var(--picker-bg); color: var(--ink);
@@ -912,6 +919,7 @@ html.entering #view > *:nth-child(3) { animation-delay: .22s; }
   .toasts { left: 16px; right: 16px; width: auto; }
   /* theme menu centred under its button so it never runs off the screen edge */
   .menu { right: auto; left: 50%; translate: -50% 0; transform-origin: top center; }
+  .menu-wrap .menu { left: 0; translate: none; transform-origin: top left; }
 
   /* tables marked stackOnMobile: one small card per row, label left, value right */
   table.data.stack-sm thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }

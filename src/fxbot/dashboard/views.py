@@ -191,6 +191,12 @@ def approval_json(card: dict, timeout_minutes: float) -> dict:
     }
 
 
+def pending_json(d: dict) -> dict:
+    """Contract 5.18 from ``core.pending.PendingView.build``."""
+    return {"items": [{**i, "since": iso(i["since"]), "expires_at": iso(i["expires_at"])} for i in d["items"]],
+            "blocked": d["blocked"], "errors": d["errors"], "updated_at": iso(d["updated_at"])}
+
+
 # Events ------------------------------------------------------------------------------------------------
 def plain_text(text: str) -> str:
     """Telegram HTML to plain text: known tags removed, entities unescaped."""

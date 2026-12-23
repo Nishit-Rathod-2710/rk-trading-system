@@ -53,6 +53,23 @@ Session 12 below. Tests: **239 passed**, ruff clean.
 
 ---
 
+## 2026-12-23: Session 22 (report exports, pending orders; branch `feature/report-exports-pending-orders`)
+
+- **Export menu** on the Trades page: PDF, Word, Excel or CSV of the period on screen (`dashboard/exports.py`, built in a
+  thread so a long file does not hold up the bot). New packages: openpyxl, python-docx, reportlab (with lxml and
+  pillow; all load under Smart App Control). **The VPS needs `deploy\setup_vps.ps1` run again after the update**;
+  without it the bot and CSV still work and the other formats say what is missing.
+- **Pending orders** on the Trades page (`core/pending.py`, `GET /api/pending`): setups waiting for their retest
+  (London, crossover, smc, tline), the daily minimum trade, open approval cards and real MT5 pending orders. View
+  only: entries are still market orders and no trading rule changed. The strategies' own passes report the armed
+  setup, and tests check that every entry was listed as waiting one bar earlier.
+- Not changed, plan only: 0.01 lot and more trades a day. Lots above 0.01 come from risk-based sizing
+  (`risk.max_lots` is 0.5).
+- Known: `test_dashboard_url_uses_https_and_a_readable_host` fails since before this branch (the orchestrator now
+  returns the VPS address, the test expects a placeholder).
+
+---
+
 ## 2026-12-16: Session 21 (quieter Telegram, multi-strategy setups; branch `feature/multi-strategy-quiet-telegram`)
 
 ### Telegram (dashboard unchanged)

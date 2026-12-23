@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import csv
 import hmac
 import io
 import itertools
@@ -43,6 +42,7 @@ from fxbot.control.reads import ai_cost_since, period_start
 from fxbot.control.reports import month_of, monthly_report, parse_month
 from fxbot.control.settings import SETTABLE, raises_risk
 from fxbot.core.events import Event, json_safe
+from fxbot.core.pending import PendingView
 from fxbot.logging_setup import get_logger
 from fxbot.mt5.gateway import MT5Error
 from fxbot.news.calendar import METALS, news_currencies
@@ -50,7 +50,7 @@ from fxbot.storage.models import AiVerdict, AuditLog, EquitySnapshot, Headline, 
 from fxbot.storage.models import NewsEvent as NewsEventRow
 from fxbot.timeutil import server_to_utc
 
-from . import overlays, views
+from . import exports, overlays, views
 from .auth import (
     COOKIE,
     AuthConfigError,
@@ -75,6 +75,7 @@ BAR_TFS = ("M5", "M15", "M30", "H1", "H4", "D1")
 EMA_WARMUP = 250  # extra bars fetched so EMA200 is warmed up at the first shown candle
 STATUS_EVERY_S = 2.0
 PING_EVERY_S = 15.0
+PENDING_FRESH_S = 15.0  # waiting setups only change at a bar close: MT5 is asked for bars at most this often
 REPLAY_FRESH = 50  # feed events replayed to a new stream (the frontend de-duplicates by id)
 REPLAY_MAX = 200  # after a reconnect with Last-Event-ID
 APPROVAL_RESULT = {"approve": "approve", "half": "half", "reject": "reject"}
@@ -171,6 +172,8 @@ class Dashboard:
         self.closing = False
         self.stale = False  # set by every POST: the next status read rebuilds the snapshot (no stale "paused")
         self._stream_ids = itertools.count(1)
+        self._pending: tuple[float, dict] | None = None  # (monotonic time, last pending view)
+        self._pending_lock = asyncio.Lock()
         self.started_at = getattr(orch, "started_at", datetime.now(UTC))
 
     # Shortcuts
@@ -250,6 +253,16 @@ class Dashboard:
 
     def approval(self, card: dict) -> dict:
         return views.approval_json(card, self.s.telegram.approval_timeout_minutes)
+
+    # Pending trades --------------------------------------------------------------------------------------------
+    async def pending(self, snap) -> dict:
+        async with self._pending_lock:  # several open tabs share one build
+            if self._pending is None or time.monotonic() - self._pending[0] > PENDING_FRESH_S:
+                room = min(snap.open_risk_cap_pct, snap.daily_loss_limit_pct - snap.daily_loss_pct)
+                data = await PendingView(self.orch.pipeline).build(
+                    snap.equity, max(0.0, room - snap.open_risk_pct), snap.trades_today)
+                self._pending = (time.monotonic(), data)
+            return self._pending[1]
 
     # Account kind ---------------------------------------------------------------------------------------------
     async def account(self) -> str:
@@ -475,6 +488,11 @@ def create_app(orch, settings: Settings | None = None, secrets: Secrets | None =
         out.sort(key=lambda a: a["created_at"] or "")
         return {"approvals": out}
 
+    @app.get("/api/pending")
+    async def api_pending(request: Request):
+        hub.require(request)
+        return views.pending_json(await hub.pending(await snapshot()))
+
     @app.get("/api/events")
     async def api_events(request: Request):
         hub.require(request)
@@ -500,17 +518,20 @@ def create_app(orch, settings: Settings | None = None, secrets: Secrets | None =
         limit = int_param(q, "limit", 500, 1, 5000)
         rows = closed_trades(frm, to, limit)
         fmt = q.get("format")
-        if fmt == "csv":
-            buf = io.StringIO()
-            w = csv.DictWriter(buf, fieldnames=views.TRADE_FIELDS)
-            w.writeheader()
-            for r in rows:
-                w.writerow({k: "" if r.get(k) is None else r.get(k) for k in views.TRADE_FIELDS})
-            name = f"goldbot-trades-{frm:%Y-%m-%d}-{to:%Y-%m-%d}.csv"
-            return Response(buf.getvalue().encode("utf-8"), media_type="text/csv; charset=utf-8",
+        if fmt in exports.MEDIA_TYPES:
+            snap = orch.snapshots.get()
+            # In a thread: a long PDF or Word file must not hold up the bot, which shares this event loop.
+            try:
+                data = await asyncio.to_thread(
+                    exports.build, fmt, rows, views.TRADE_FIELDS, period_stats("custom", frm, to), frm, to,
+                    (snap.currency if snap else None) or "USD", (snap.digits if snap else None) or 2)
+            except exports.ExportUnavailable as e:
+                raise ApiError(503, "unavailable", str(e)) from e
+            name = f"goldbot-trades-{frm:%Y-%m-%d}-{to:%Y-%m-%d}.{fmt}"
+            return Response(data, media_type=exports.MEDIA_TYPES[fmt],
                             headers={"Content-Disposition": f'attachment; filename="{name}"'})
         if fmt not in (None, "", "json"):
-            raise ApiError(400, "bad_request", "format must be json or csv")
+            raise ApiError(400, "bad_request", "format must be json, csv, xlsx, docx or pdf")
         return {"from": views.iso(frm), "to": views.iso(to), "count": len(rows), "trades": rows}
 
     def initial_equity() -> float | None:
@@ -526,6 +547,15 @@ def create_app(orch, settings: Settings | None = None, secrets: Secrets | None =
             return [{"time": views.iso(r.created_at), "balance": r.balance, "equity": r.equity,
                      "kind": r.kind or "periodic"} for r in rows]
 
+    def period_stats(period: str, frm: datetime, to: datetime) -> dict:
+        trades = closed_trades(frm, to, 100_000)
+        eq = equity_rows(frm, to)
+        start_eq = eq[0]["equity"] if eq else initial_equity()
+        with hub.db.session() as s:
+            cost = float(s.scalar(select(func.coalesce(func.sum(AiVerdict.cost_usd), 0.0))
+                                  .where(AiVerdict.created_at >= frm, AiVerdict.created_at <= to)) or 0.0)
+        return views.stats_json(trades, [p["equity"] for p in eq], start_eq, period, frm, to, cost)
+
     @app.get("/api/stats")
     async def api_stats(request: Request):
         hub.require(request)
@@ -540,13 +570,7 @@ def create_app(orch, settings: Settings | None = None, secrets: Secrets | None =
                 raise ApiError(422, "validation_error", "period=custom needs from and to")
         else:
             raise ApiError(422, "validation_error", "period must be today, week, month, all or custom")
-        trades = closed_trades(frm, to, 100_000)
-        eq = equity_rows(frm, to)
-        start_eq = eq[0]["equity"] if eq else initial_equity()
-        with hub.db.session() as s:
-            cost = float(s.scalar(select(func.coalesce(func.sum(AiVerdict.cost_usd), 0.0))
-                                  .where(AiVerdict.created_at >= frm, AiVerdict.created_at <= to)) or 0.0)
-        return views.stats_json(trades, [p["equity"] for p in eq], start_eq, period, frm, to, cost)
+        return period_stats(period, frm, to)
 
     @app.get("/api/report/monthly")
     async def api_report_monthly(request: Request):

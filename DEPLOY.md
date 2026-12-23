@@ -50,7 +50,7 @@ The bot trades **demo only**: it refuses a live account unless you change two se
 | Logs | `logs\watchdog.log` (starts and restarts), `logs\console.log` (what the bot prints) |
 | Stop for good | create an empty file `deploy\STOP`, then close the bot window or `schtasks /end /tn GoldBot` |
 | Start again | delete `deploy\STOP`, then `schtasks /run /tn GoldBot` |
-| Update the code | stop the bot, unzip the new version over the folder (keep `.env` and `data\`), start it |
+| Update the code | stop the bot, unzip the new version over the folder (keep `.env` and `data\`), run `deploy\setup_vps.ps1` again (adds new packages), start it |
 | Stuck or silent | the "GoldBot DeadMan" task sends a Telegram alert when the heartbeat is older than 2 minutes |
 
 By default the dashboard is only reachable on the VPS itself (`127.0.0.1`). To open it from your phone or laptop, follow

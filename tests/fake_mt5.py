@@ -139,6 +139,11 @@ class FakeGateway:
         return SimpleNamespace(retcode=mt5.TRADE_RETCODE_DONE, comment="done", order=ticket, deal=ticket,
                                price=req["price"], volume=req["volume"])
 
+    orders = ()  # real pending orders in the account
+
+    def orders_get(self, **kw):
+        return tuple(self.orders)
+
     def positions_get(self, **kw):
         return tuple(self.positions)
 

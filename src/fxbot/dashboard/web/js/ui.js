@@ -183,6 +183,42 @@ export function pageHead(title, lead, ...actions) {
     acts.length ? el("div", { class: "page-actions" }, acts) : null);
 }
 
+let menuCount = 0;
+
+/**
+ * Button that opens a small menu. items: [{label, hint, onSelect}]. Returns {root, button, destroy}.
+ * Keyboard: Enter / Space / arrows open it, arrows, Home and End move, Escape closes.
+ */
+export function menuButton(text, items, opts = {}) {
+  const id = "menu-" + (++menuCount);
+  const menu = el("div", { class: "menu", id, role: "menu", "aria-label": opts.label || text, hidden: true });
+  const button = el("button", { class: "btn has-caret", type: "button", "aria-haspopup": "menu", "aria-expanded": "false",
+    "aria-controls": id, title: opts.label || null }, text);
+  const root = el("div", { class: "menu-wrap" }, button, menu);
+  const open = (on) => {
+    menu.hidden = !on;
+    button.setAttribute("aria-expanded", String(on));
+    if (on) menu.firstChild.focus();
+  };
+  menu.append(...items.map((it) => el("button", { type: "button", role: "menuitem", tabindex: "-1",
+    onclick: () => { open(false); button.focus(); it.onSelect(); } },
+  el("span", null, it.label, it.hint ? el("span", { class: "menu-sub" }, it.hint) : null))));
+  button.addEventListener("click", () => open(menu.hidden));
+  button.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); open(true); }
+  });
+  menu.addEventListener("keydown", (e) => {
+    const list = [...menu.children], i = list.indexOf(document.activeElement);
+    const to = { ArrowDown: i + 1, ArrowUp: i - 1 + list.length, Home: 0, End: list.length - 1 }[e.key];
+    if (to !== undefined) { e.preventDefault(); list[to % list.length].focus(); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); open(false); button.focus(); }
+    else if (e.key === "Tab") open(false);
+  });
+  const outside = (e) => { if (!menu.hidden && !root.contains(e.target)) open(false); };
+  document.addEventListener("click", outside);
+  return { root, button, destroy: () => document.removeEventListener("click", outside) };
+}
+
 export function badge(text, kind = "", opts = {}) {
   return el("span", { class: "badge " + kind + (opts.plain ? " plain" : ""), title: opts.title || null }, text);
 }

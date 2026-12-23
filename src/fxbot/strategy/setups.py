@@ -80,6 +80,7 @@ class SetupMasks:
     a: np.ndarray  # zone bottom / level / line value (for the reasons)
     b: np.ndarray  # zone top / level / leg extreme
     src: np.ndarray  # bar the setup came from (arming bar, level pivot, leg pivot), else -1
+    # notes["armed"]: the smc / tline setup still waiting for its retest after the last bar (display only)
     notes: dict = field(default_factory=dict)
 
 
@@ -186,6 +187,9 @@ def smc_masks(e: pd.DataFrame, p: SetupParams) -> SetupMasks:
                 ref = zhi if p.sl == "zone" else origin
                 m.short[i], m.sl[i] = True, _stop(c[i], ref + p.sl_buf_atr * a, -1, a, p)
                 m.a[i], m.b[i], m.src[i], side = zlo, zhi, s, 0
+    if side:
+        m.notes["armed"] = {"side": side, "src": s, "level": zhi if side > 0 else zlo,
+                            "ref": (zlo if side > 0 else zhi) if p.sl == "zone" else origin}
     return m
 
 
@@ -317,6 +321,9 @@ def tline_masks(e: pd.DataFrame, p: SetupParams) -> SetupMasks:
                 ref = max(h[i], lv) if p.sl == "retest" else origin
                 m.short[i], m.sl[i] = True, _stop(c[i], ref + p.sl_buf_atr * a, -1, a, p)
                 m.a[i], m.b[i], m.src[i], side = lv, origin, s, 0
+    if side:
+        lv = pb + slope * (n - jb)  # the line at the next bar
+        m.notes["armed"] = {"side": side, "src": s, "level": lv, "ref": lv if p.sl == "retest" else origin}
     return m
 
 
@@ -422,6 +429,15 @@ def setup_prefilter(e: pd.DataFrame, up: np.ndarray, down: np.ndarray, p: SetupP
     return m.long | m.short
 
 
+def setup_leg(symbol: str, p: SetupParams, m: SetupMasks, w: pd.DataFrame, src: int, is_long: bool) -> str:
+    """The id that allows one decision per setup."""
+    if p.kind == "zone":
+        key, day = f"{float(m.a[-1]):.1f}", server_index_to_utc(w.index[-1:])[0].strftime("%Y-%m-%d")
+    else:
+        key, day = str(pd.Timestamp(w.index[src]).strftime("%Y%m%d%H%M")), ""
+    return f"{symbol}:{p.kind}:{key}:{day}:{'up' if is_long else 'down'}"
+
+
 def _reasons(p: SetupParams, m: SetupMasks, w: pd.DataFrame, is_long: bool, entry: float, sl: float) -> list[str]:
     i = len(w) - 1
     a, b, src = float(m.a[i]), float(m.b[i]), int(m.src[i])
@@ -466,10 +482,7 @@ def setup_evaluate(symbol, trend_df, entry_df, cfg: StrategyCfg, entry_tf="M15",
     if not risk > 0:
         return RuleResult(None, f"{p.kind}: stop on the wrong side")
     tp = entry + sign * p.tp_r * risk
-    src = int(m.src[-1])
-    key = f"{float(m.a[-1]):.1f}" if p.kind == "zone" else str(pd.Timestamp(w.index[src]).strftime("%Y%m%d%H%M"))
-    day = server_index_to_utc(w.index[-1:])[0].strftime("%Y-%m-%d")
-    leg = f"{symbol}:{p.kind}:{key}:{day if p.kind == 'zone' else ''}:{'up' if is_long else 'down'}"
+    leg = setup_leg(symbol, p, m, w, int(m.src[-1]), is_long)
     reasons = [f"{NAMES[p.kind]}"] + _reasons(p, m, w, is_long, entry, sl)
     if tdir:
         reasons.append(f"trend TF {tdir}")
@@ -478,4 +491,5 @@ def setup_evaluate(symbol, trend_df, entry_df, cfg: StrategyCfg, entry_tf="M15",
 
 
 __all__ = ["KINDS", "NAMES", "SetupMasks", "SetupParams", "WINDOW", "emafib_masks", "setup_evaluate",
-           "setup_masks", "setup_params", "setup_prefilter", "smc_masks", "tline_masks", "uses_trend", "zone_masks"]
+           "setup_leg", "setup_masks", "setup_params", "setup_prefilter", "smc_masks", "tline_masks", "uses_trend",
+           "zone_masks"]

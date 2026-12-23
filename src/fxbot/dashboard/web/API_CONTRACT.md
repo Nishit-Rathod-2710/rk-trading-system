@@ -347,7 +347,12 @@ Closed trades with `closed_at` in `[from, to]`. Defaults: `from` = 30 days ago, 
 {"from": "2026-10-14T00:00:00Z", "to": "2026-11-13T11:15:02Z", "count": 41, "trades": [ <Trade>, ... ]}
 ```
 
-`format=csv` returns `text/csv; charset=utf-8` with `Content-Disposition: attachment; filename="goldbot-trades-<from>-<to>.csv"` and a header row of the Trade field names in the order of section 4.5.
+`format` = `csv`, `xlsx`, `docx` or `pdf` returns a file with `Content-Disposition: attachment; filename="goldbot-trades-<from>-<to>.<format>"`. Anything else than these, `json` or empty gives `400 bad_request`.
+
+- `csv` (`text/csv; charset=utf-8`): a header row of the Trade field names in the order of section 4.5, then one row per trade.
+- `xlsx`: a "Summary" sheet and a "Trades" sheet with every Trade field.
+- `docx`, `pdf`: the summary and the columns of the Closed trades table, for reading. Times are UTC.
+- `503 unavailable` when the document package is not installed on the machine (`detail` says how to fix it).
 
 ### 5.6 `GET /api/stats?period=&from=&to=`
 
@@ -621,6 +626,25 @@ The monthly report (PLAN G9), the same data as Telegram `/report month`. `month`
 - `jev`: Jev gate verdicts in the month by action (`full` = take, `half`, `skip`), `errors` = calls that failed (AI down).
 - `ai`: AI spend and calls in the month (all kinds), against `ai.monthly_budget_usd` (`budget_usd` and `pct_of_budget` `null` when no budget is set).
 - `events`: from the audit log, oldest first: `kind` `kill_switch` (engaged), `kill_switch_reset`, `daily_limit` (new entries paused by the daily loss limit).
+
+### 5.18 `GET /api/pending` (added)
+
+Trades the bot may open next. Read only: the bot sends market orders, so most rows are setups waiting for price, not orders at the broker. Rebuilt at most every 15 s.
+
+```json
+{
+  "items": [{"kind": "waiting", "strategy": "london", "name": "London breakout", "symbol": "XAUUSD", "side": "buy",
+             "timeframe": "M15", "level": 3652.4, "sl": 3634.1, "tp": 3679.85, "lots": 0.05,
+             "status": "Checks pass now, waiting for price to come back to the level", "ready": true,
+             "since": "2026-12-23T08:15:00Z", "expires_at": "2026-12-23T10:15:00Z", "ticket": null}],
+  "blocked": null, "errors": [], "updated_at": "2026-12-23T08:31:02Z"
+}
+```
+
+- `kind`: `waiting` (armed setup waiting for its retest), `scheduled` (daily minimum trade), `approval` (open approval card), `broker` (real pending order in MT5, with `ticket`).
+- `level`: price the setup waits for, `null` = market price. `sl`, `tp`, `lots` are estimates at that level; `lots` is the most the risk settings allow before Jev.
+- `ready`: `true` when the trend and indicator checks pass now, `false` when one blocks it (`status` says which), `null` when that does not apply.
+- `blocked`: why no new trade can open at all right now (pause, kill switch, session), or `null`. `errors`: parts that could not be checked.
 
 ---
 

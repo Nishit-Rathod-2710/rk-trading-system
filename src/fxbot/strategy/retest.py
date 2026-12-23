@@ -31,10 +31,12 @@ from fxbot.strategy.signal import RuleResult
 
 def retest_masks(e: pd.DataFrame, raw_long: np.ndarray, raw_short: np.ndarray, lvl_long: np.ndarray,
                  lvl_short: np.ndarray, p: RetestCfg, allowed: np.ndarray | None = None,
-                 group: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+                 group: np.ndarray | None = None,
+                 armed: dict | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """(retest buy entries, retest sell entries, index of the raw signal bar each entry came from, else -1).
     ``allowed``: bars on which a retest entry may happen (others end the setup). ``group``: a setup ends when the
-    group changes (London: the UTC day)."""
+    group changes (London: the UTC day). ``armed``: filled with ``side`` (1 / -1) and ``src`` (raw signal bar) when
+    a setup is still waiting for its retest after the last bar (display only, see ``core/pending.py``)."""
     n = len(e)
     o, h, lo, c = (e[k].to_numpy(dtype=float) for k in ("open", "high", "low", "close"))
     atr = e["atr"].to_numpy(dtype=float)
@@ -65,6 +67,8 @@ def retest_masks(e: pd.DataFrame, raw_long: np.ndarray, raw_short: np.ndarray, l
                 sh[i], src[i], side = True, s, 0
             elif c[i] > lvl + band:
                 side = 0
+    if armed is not None and side:
+        armed.update(side=side, src=s)
     return lg, sh, src
 
 
@@ -73,13 +77,18 @@ def _time(idx, i: int) -> str:
 
 
 # London breakout ------------------------------------------------------------------------------------------------
-def london_retest_masks(e: pd.DataFrame, params: LondonParams, rt: RetestCfg):
+def london_leg(symbol: str, utc_day: str, side: str) -> str:
+    """One London decision per day and direction (``side``: up | down)."""
+    return f"{symbol}:london:{utc_day}:{side}"
+
+
+def london_retest_masks(e: pd.DataFrame, params: LondonParams, rt: RetestCfg, armed: dict | None = None):
     """``e`` has ``london_columns``. Retest entries inside the London window of the breakout's own day."""
     raw_l, raw_s = london_masks(e, params)
     h = e["utc_hour"].to_numpy(dtype=float)
     allowed = (h >= ASIA_END_HOUR) & (h < params.end_hour)
     return retest_masks(e, raw_l, raw_s, e["asia_hi"].to_numpy(dtype=float), e["asia_lo"].to_numpy(dtype=float),
-                        rt, allowed, e["utc_day"].to_numpy())
+                        rt, allowed, e["utc_day"].to_numpy(), armed)
 
 
 def london_retest_prefilter(e: pd.DataFrame, params: LondonParams, rt: RetestCfg) -> np.ndarray:
@@ -120,16 +129,21 @@ def london_retest_evaluate(symbol, trend_df, entry_df, cfg: StrategyCfg, entry_t
                     f"{_time(w.index, int(src[-1]))} server time",
                     f"Retest: came back to {level:.2f} and closed back {'above' if is_long else 'below'} it",
                     f"SL at range {params.sl}, TP {params.tp_r}R"],
-                   f"{symbol}:london:{last['utc_day']}:{d}",
+                   london_leg(symbol, last["utc_day"], d),
                    {"asia_hi": hi, "asia_lo": lo, "retest": True, "retest_level": level})
 
 
 # Crossover ------------------------------------------------------------------------------------------------------
-def crossover_retest_masks(e: pd.DataFrame, params: S5Params, rt: RetestCfg):
+def crossover_leg(symbol: str, src_day: str, side: str) -> str:
+    """One crossover decision per day of the cross and direction (``side``: up | down)."""
+    return f"{symbol}:s5cross:{src_day}:{side}"
+
+
+def crossover_retest_masks(e: pd.DataFrame, params: S5Params, rt: RetestCfg, armed: dict | None = None):
     """``e`` has ``s5_columns``. Retest of the pair's fast EMA after the cross."""
     raw_l, raw_s = s5_masks(e, params)
     fast = e[f"cx_f_{params.pair}"].to_numpy(dtype=float)
-    return retest_masks(e, raw_l, raw_s, fast, fast, rt)
+    return retest_masks(e, raw_l, raw_s, fast, fast, rt, armed=armed)
 
 
 def crossover_retest_evaluate(symbol, trend_df, entry_df, cfg: StrategyCfg, entry_tf="H1",
@@ -163,7 +177,7 @@ def crossover_retest_evaluate(symbol, trend_df, entry_df, cfg: StrategyCfg, entr
                     "server time",
                     f"Retest: came back to the fast EMA {fast:.2f} and closed back {'above' if is_long else 'below'}"
                     " it", f"trend TF {tdir}", f"SL {p.sl_atr} ATR, TP {p.tp_r}R"],
-                   f"{symbol}:s5cross:{src_day}:{d}", {"s5": "cross", "retest": True, "retest_level": fast})
+                   crossover_leg(symbol, src_day, d), {"s5": "cross", "retest": True, "retest_level": fast})
 
 
 def crossover_retest_prefilter(e: pd.DataFrame, params: S5Params, rt: RetestCfg) -> np.ndarray:
@@ -171,5 +185,5 @@ def crossover_retest_prefilter(e: pd.DataFrame, params: S5Params, rt: RetestCfg)
     return lg | sh
 
 
-__all__ = ["crossover_retest_evaluate", "crossover_retest_masks", "crossover_retest_prefilter",
-           "london_retest_evaluate", "london_retest_masks", "london_retest_prefilter", "retest_masks"]
+__all__ = ["crossover_leg", "crossover_retest_evaluate", "crossover_retest_masks", "crossover_retest_prefilter",
+           "london_leg", "london_retest_evaluate", "london_retest_masks", "london_retest_prefilter", "retest_masks"]
