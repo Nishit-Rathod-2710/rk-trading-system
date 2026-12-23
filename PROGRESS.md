@@ -53,6 +53,17 @@ Session 12 below. Tests: **239 passed**, ruff clean.
 
 ---
 
+## 2026-12-24: Session 25 (Pending orders card on the Overview page)
+
+Nishit: a Pending orders card on the Overview tab in place of the Pending approvals card.
+
+- The card lists every setup the bot is waiting to open (side, strategy, entry, SL, TP, lots, status, expiry), from
+  `GET /api/pending`, refreshed every 30 s. "Details" opens the full table on the Trades page.
+- Trades that need an approval are at the top of the same card with Approve / Approve half / Reject and the countdown:
+  it is the only place in the dashboard to answer them.
+- Checked in Edge against the mock server: 12 of 12 page checks (Overview and Trades), reject works. Dashboard and
+  pending tests: 28 passed.
+
 ## 2026-12-24: Session 24 (M5 crossover on the demo bot, manual trades without the 0.01 cap)
 
 Nishit: "yes, add the M5 rule to the demo bot. Also remove the cap of 0.01 lot on manual trade". Loss stops unchanged.

@@ -6,9 +6,9 @@
 import { api } from "../api.js";
 import { prefs } from "../prefs.js";
 import { cleanSeries, createChart, toSec } from "../charts.js";
-import { badge, card, clear, pageHead, cssVar, el, errorBox, fmtDuration, fmtFrac, fmtMoney, fmtNum, fmtPct, fmtPrice,
+import { card, clear, pageHead, cssVar, el, errorBox, fmtDuration, fmtFrac, fmtMoney, fmtNum, fmtPct, fmtPrice,
   fmtRelative, loading, menuButton, pnl,
-  rSpan, sideBadge, table, tile, timeEl, fill } from "../ui.js";
+  rSpan, sideBadge, table, tile, timeEl, fill, PENDING_EVERY_MS, pendingBadge, pendingNotes } from "../ui.js";
 
 const EVENT_LABELS = { kill_switch: "Kill switch ON", kill_switch_reset: "Kill switch reset", daily_limit: "Daily loss limit" };
 
@@ -18,9 +18,6 @@ function isoMonth(d) {
 
 const EXPORTS = [["pdf", "PDF", "To read or print"], ["docx", "Word (DOCX)", "To edit or share"],
   ["xlsx", "Excel (XLSX)", "Summary and all trade fields"], ["csv", "CSV", "Raw data"]];
-const PENDING_KINDS = { waiting: ["Waiting for price", "info"], scheduled: ["Scheduled", ""],
-  approval: ["Needs approval", "warn"], broker: ["MT5 order", "info"] };
-const PENDING_EVERY_MS = 30000;
 
 const PERIODS = [["today", "Today"], ["week", "This week"], ["month", "This month"], ["all", "All"], ["custom", "Custom"]];
 
@@ -151,11 +148,8 @@ export function mount(root, { store }) {
   function renderPending(d) {
     const digits = (store.status && store.status.digits) || 2;
     const price = (v) => fmtPrice(v, digits);
-    const notes = [];
-    if (d.blocked) notes.push(el("p", { class: "pending-note" }, badge("New trades on hold", "warn"), " ", d.blocked));
-    if (d.errors.length) notes.push(el("p", { class: "pending-note" }, badge("Incomplete", "warn"), " ", `Could not check: ${d.errors.join(", ")}.`));
-    fill(pendingBox, notes, table([
-      { label: "Type", render: (i) => { const [t, k] = PENDING_KINDS[i.kind] || [i.kind, ""]; return badge(t, k); } },
+    fill(pendingBox, pendingNotes(d), table([
+      { label: "Type", render: pendingBadge },
       { label: "Setup", render: (i) => i.name + (i.timeframe ? ` (${i.timeframe})` : "") },
       { label: "Side", render: (i) => (i.side ? sideBadge(i.side) : "-") },
       { label: "Entry level", align: "r", render: (i) => (i.level === null ? "Market" : price(i.level)) },

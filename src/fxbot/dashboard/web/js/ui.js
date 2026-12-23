@@ -288,6 +288,22 @@ export function table(columns, rows, opts = {}) {
     el("table", { class: "data" + (opts.stackOnMobile ? " stack-sm" : "") }, opts.caption ? el("caption", { class: "sr-only" }, opts.caption) : null, thead, tbody));
 }
 
+// Pending orders (GET /api/pending), shown on the Overview and Trades pages
+const PENDING_KINDS = { waiting: ["Waiting for price", "info"], scheduled: ["Scheduled", ""],
+  approval: ["Needs approval", "warn"], broker: ["MT5 order", "info"] };
+export const PENDING_EVERY_MS = 30000;
+
+export function pendingBadge(item) {
+  const [text, kind] = PENDING_KINDS[item.kind] || [item.kind, ""];
+  return badge(text, kind);
+}
+
+export function pendingNotes(d) {
+  const note = (label, text) => el("p", { class: "pending-note" }, badge(label, "warn"), " ", text);
+  return [d.blocked ? note("New trades on hold", d.blocked) : null,
+    d.errors.length ? note("Incomplete", `Could not check: ${d.errors.join(", ")}.`) : null].filter(Boolean);
+}
+
 export function kv(pairs) {
   return el("dl", { class: "kv" }, pairs.filter(Boolean).map(([k, v]) => [el("dt", null, k), el("dd", null, v ?? "-")]));
 }

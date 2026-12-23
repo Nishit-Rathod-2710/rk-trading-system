@@ -508,6 +508,7 @@ input[type="checkbox"], input[type="radio"] { min-height: 0; width: 16px; height
 
 /* ---------- approvals ---------- */
 .approval { padding: 16px 20px; border-top: 1px solid var(--border); display: grid; gap: 10px; }
+.pending-item { padding: 14px 20px; border-top: 1px solid var(--border); display: grid; gap: 6px; }
 .approval-title { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-weight: 600; }
 .approval ul { margin: 0; color: var(--ink-secondary); }
 .countdown { font-variant-numeric: tabular-nums; }
