@@ -371,7 +371,7 @@ class ControlService:
         budget = remaining_risk_pct(acct, s.risk)
         if lots is None:
             size = await self.ex.size(symbol, direction, price, plan.sl, spec, acct.equity,
-                                      risk_pct / s.risk.risk_per_trade_pct, budget)
+                                      risk_pct / s.risk.risk_per_trade_pct, budget, manual=True)
             if size.lots <= 0:
                 return _fail(f"Size 0: {size.reason}", "blocked")
             lots_, risk_amount = size.lots, size.risk_amount
@@ -380,10 +380,10 @@ class ControlService:
             if lots_ < spec.volume_min or lots_ > spec.volume_max:
                 return _fail(f"Lots must be between {spec.volume_min} and {spec.volume_max} "
                              f"(step {spec.volume_step}).")
-            cap_lots = lot_ceiling(acct.equity, s.risk.max_lots_per_1000_equity, s.risk.max_lots)
+            cap_lots = lot_ceiling(acct.equity, s.risk.max_lots_per_1000_equity, s.risk.manual_lot_cap)
             if cap_lots is not None and lots_ > cap_lots + 1e-9:
-                return _fail(f"{lots_} lots is above the {cap_lots:.2f} lot cap (risk.max_lots and "
-                             f"risk.max_lots_per_1000_equity).", "blocked")
+                return _fail(f"{lots_} lots is above the {cap_lots:.2f} lot cap for manual trades "
+                             f"(risk.manual_max_lots and risk.max_lots_per_1000_equity).", "blocked")
             risk_amount = round(await self.ex.loss_per_lot(symbol, direction, price, plan.sl) * lots_, 2)
             risk_pct = round(risk_amount / acct.equity * 100, 3) if acct.equity else 0.0
             cap = min(s.risk.risk_per_trade_pct, budget)

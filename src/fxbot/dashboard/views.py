@@ -38,7 +38,8 @@ SETTING_META: dict[str, tuple[str, str, float | None, str | None, str]] = {
     "risk.max_spread_atr": ("Max spread", "Risk", 0.01, "ATR",
                             "Skip entries when the spread is wider than this fraction of ATR."),
     "risk.min_reward_risk": ("Min reward : risk", "Risk", 0.1, None, "Skip setups with a smaller target."),
-    "risk.max_lots": ("Max lots per trade", "Risk", 0.01, "lots", "No gold trade is ever larger than this."),
+    "risk.max_lots": ("Max lots per bot trade", "Risk", 0.01, "lots",
+                      "No automatic trade is ever larger than this. Manual trades have their own limit."),
     "strategy.min_rule_score": ("Min rule score", "Strategy", 0.05, None,
                                 "Rule engine score needed for a candidate."),
     "ai.on_outage": ("When the AI is down", "AI", None, None,
@@ -189,6 +190,12 @@ def approval_json(card: dict, timeout_minutes: float) -> dict:
         "notes": [n for n in (card.get("notes") or []) if n], "signal_id": card.get("signal_id"),
         "created_at": iso(created), "expires_at": iso(exp_dt),
     }
+
+
+def pending_json(d: dict) -> dict:
+    """Contract 5.18 from ``core.pending.PendingView.build``."""
+    return {"items": [{**i, "since": iso(i["since"]), "expires_at": iso(i["expires_at"])} for i in d["items"]],
+            "blocked": d["blocked"], "errors": d["errors"], "updated_at": iso(d["updated_at"])}
 
 
 # Events ------------------------------------------------------------------------------------------------

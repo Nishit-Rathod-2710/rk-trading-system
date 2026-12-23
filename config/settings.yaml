@@ -34,6 +34,13 @@ strategy:
   # 2 Dec 2026 client rules: risk_pct null, so the crossover uses the normal 2% like London (was 1%).
   crossover: {enabled: true, entry: M15, trend: H1, pair: "9/21", trend_filter: false, sl_atr: 3.0, tp_r: 1.5,
               max_hours: 12, risk_pct: null}   # risk_pct null = risk.risk_per_trade_pct (2%)
+  # 24 Dec 2026, Nishit: second crossover on M5 bars, for more trades a day. EMA 21 crosses SMA 50, entry at the retest
+  # of EMA 21, 3 ATR stop, 1.5R, one trade per cross. No EMA / MACD / RSI checks and no H1 trend check: that is the
+  # version that passed (scripts/m5_research.py, scripts/m5_live_combo.py; no Jev, no news). DEMO forward test: best of
+  # 65 settings on 17 months, and it lost slightly on older M15 data. Next to the other rules, May to Dec 2026: 2.4
+  # trades a day (was 1.0), PF 1.35 (was 1.09). Its trades carry strategy = crossover_m5. Off: enabled: false.
+  crossover_m5: {enabled: true, entry: M5, trend: H1, pair: "21/50", trend_filter: false, sl_atr: 3.0, tp_r: 1.5,
+                 max_hours: 12, risk_pct: null, filters: false, one_per_day: false}
   # 3 Dec 2026, Nishit: demo testing wants at least one trade every server day. If nothing has opened by 12:00 UTC, a
   # small trend trade is placed (H1 EMA 9 vs 36 direction, market entry on M15, stop 1.5 ATR, target 1.5R, risk 0.5%),
   # retried each M15 bar until 20:00 UTC. It skips the retest / MACD / RSI checks only. Spread, news blackout, margin,
@@ -132,7 +139,9 @@ risk:                      # 5,000 USD demo account. Client precaution rules of 
   min_free_margin_pct: 50               # after the new trade
   max_lots_per_1000_equity: 0.1         # 0.5 lot on 5,000 USD, less if equity falls
   min_lot_budget_multiple: 2.0          # 11 Dec 2026: the 0.01 lot may risk up to 2x a small budget (Jev-halved trades)
-  max_lots: 0.5                         # client rule: never more than 0.5 lot per gold trade
+  max_lots: 0.01                        # 24 Dec 2026, Nishit: every gold trade is 0.01 lot (was the client's 0.5 cap,
+                                        # which stays the hard limit), add-ons included. Not manual trades:
+  manual_max_lots: 0.5                  # 24 Dec 2026, Nishit: no 0.01 cap on trades placed by hand (client limit 0.5)
   loss_streak_cooldown: {losses: 3, minutes: 120}
   session:                 # broker server time (MetaQuotes-Demo is UTC+2); measured in G0
     daily_break_start: "22:55"   # market closed 23:00 to 01:00 server; spreads abnormal until 01:15

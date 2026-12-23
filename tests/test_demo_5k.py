@@ -33,25 +33,31 @@ GOLD = SymbolSpec("XAUUSD", 2, 0.01, 0.01, 1.0, 0.01, 100.0, 0.01, 0, 3, 100.0, 
 
 
 # Sizing on 5,000 USD -------------------------------------------------------------------------------------------
-def test_real_config_sizes_a_5k_account_with_the_half_lot_cap():
+def test_real_config_trades_one_hundredth_lot_on_a_5k_account():
+    """24 Dec 2026, Nishit: every trade is 0.01 lot, whatever the stop, Jev's size factor or the equity."""
     s, _ = real_load_settings()
     r = s.risk
+    assert r.max_lots == 0.01 and r.risk_per_trade_pct == 2.0
     cap = lot_ceiling(5000, r.max_lots_per_1000_equity, r.max_lots)
-    assert cap == 0.5
-    # London breakout stop at the Asian range, 30 USD away: 3,000 USD per lot. 2% = 100 USD -> 0.03 lot.
-    # (Client rules of 2 Dec 2026: 2% a trade, so two losses stay under the 5% day limit.)
-    assert r.risk_per_trade_pct == 2.0
-    wide = size_from_loss_per_lot(5000, r.risk_per_trade_pct, 3000.0, GOLD, max_lots=cap)
-    assert wide.lots == 0.03 and wide.risk_amount <= 100
-    # A 1.50 USD stop would allow 0.66 lot at 2%: the client's 0.5 lot cap wins.
-    tight = size_from_loss_per_lot(5000, r.risk_per_trade_pct, 150.0, GOLD, max_lots=cap)
+    assert cap == 0.01
+    strong = s.ai.max_risk_pct / r.risk_per_trade_pct
+    # Stops 1.50, 12.55 and 30 USD away (loss per lot 150, 1,255 and 3,000 USD), Jev half / full / strong.
+    for loss_per_lot in (150.0, 1255.0, 3000.0):
+        for factor in (0.5, 1.0, strong):
+            res = size_from_loss_per_lot(5000, r.risk_per_trade_pct, loss_per_lot, GOLD, factor=factor, max_lots=cap,
+                                         min_lot_multiple=r.min_lot_budget_multiple)
+            assert res.lots == 0.01, (loss_per_lot, factor, res)
+    # The cap is not a floor: a stop that risks more than twice the budget at 0.01 lot is still refused.
+    assert size_from_loss_per_lot(5000, r.risk_per_trade_pct, 25_000.0, GOLD, max_lots=cap,
+                                  min_lot_multiple=r.min_lot_budget_multiple).lots == 0
+    assert lot_ceiling(3000, r.max_lots_per_1000_equity, r.max_lots) == 0.01
+
+
+def test_lot_cap_still_scales_with_equity_when_set_higher():
+    assert lot_ceiling(5000, 0.1, 0.5) == 0.5
+    assert lot_ceiling(3000, 0.1, 0.5) == pytest.approx(0.3)
+    tight = size_from_loss_per_lot(5000, 2.0, 150.0, GOLD, max_lots=0.5)  # 0.66 lot at 2%: the cap wins
     assert tight.lots == 0.5 and "lot cap" in tight.reason
-    # Jev's strong setup raises the risk to ai.max_risk_pct (2.5%) but never the lot cap.
-    factor = s.ai.max_risk_pct / r.risk_per_trade_pct
-    strong = size_from_loss_per_lot(5000, r.risk_per_trade_pct, 3000.0, GOLD, factor=factor, max_lots=cap)
-    assert strong.lots == 0.04 and strong.risk_amount <= 125
-    # Equity falls to 3,000: the per-1,000 cap shrinks the ceiling to 0.3 lot.
-    assert lot_ceiling(3000, r.max_lots_per_1000_equity, r.max_lots) == pytest.approx(0.3)
 
 
 # Jev entry checklist and risk 5% to 10% ----------------------------------------------------------------------------

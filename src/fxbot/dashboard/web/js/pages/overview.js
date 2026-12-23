@@ -1,12 +1,13 @@
-// Overview: hero (equity, today's P/L, balance) with a summary card (price, open risk, counts), risk gauges, open positions with Close, pending approvals with countdown,
-// live event feed (PLAN 4.2 item 1). The status bar and STOP ALL live in the header (app.js).
+// Overview: hero (equity, today's P/L, balance) with a summary card (price, open risk, counts), risk gauges, open positions with Close,
+// pending orders (trades that need an approval on top, with countdown), live event feed (PLAN 4.2 item 1). The status bar and STOP ALL live in the header (app.js).
 
 import { api } from "../api.js";
 import { cleanSeries, createChart, toSec } from "../charts.js";
 import { answerApproval, approvalSummary, closeAll, closePosition, pause, resume, stopAll } from "../actions.js";
 import {
-  badge, busyWhile, card, clear, el, fmtDuration, fmtMoney, fmtNum, fmtPct, fmtPrice, gauge, isNum, parseTime, pnl, rSpan,
-  sideBadge, table, timeEl, fill, cssVar } from "../ui.js";
+  badge, busyWhile, card, clear, el, errorBox, fmtDuration, fmtMoney, fmtNum, fmtPct, fmtPrice, fmtRelative, gauge, isNum,
+  loading, parseTime, pnl, rSpan, sideBadge, table, timeEl, fill, cssVar, PENDING_EVERY_MS, pendingBadge, pendingNotes,
+} from "../ui.js";
 
 export function mount(root, { store }) {
   const eyebrowBox = el("div", { class: "row" });
@@ -16,6 +17,7 @@ export function mount(root, { store }) {
   const gaugesBox = el("div", { class: "grid", style: "gap:24px" });
   const posBox = el("div");
   const apprBox = el("div");
+  const pendingBox = el("div", null, loading());
   const feed = el("ol", { class: "feed", "aria-live": "polite", "aria-relevant": "additions", "aria-label": "Live events, newest first" });
   const pauseBtn = el("button", { class: "btn", type: "button" }, "Pause");
   const closeAllBtn = el("button", { class: "btn small", type: "button", onclick: () => closeAll() }, "Close all");
@@ -44,7 +46,8 @@ export function mount(root, { store }) {
       card("Open positions", posBox, { id: "ov-positions", flush: true, actions: closeAllBtn }),
       el("div", { class: "grid ov-lower" },
         card("Risk limits", gaugesBox, { id: "ov-gauges" }),
-        card("Pending approvals", apprBox, { id: "ov-approvals", flush: true }),
+        card("Pending orders", [apprBox, pendingBox], { id: "ov-pending", flush: true,
+          actions: el("a", { class: "btn small", href: "#/trades" }, "Details") }),
         card("Live events", feed, { id: "ov-feed", flush: true }))));
 
   const digits = () => (store.status && store.status.digits) || 2;
@@ -115,7 +118,6 @@ export function mount(root, { store }) {
 
   function renderApprovals(list) {
     clear(apprBox);
-    if (!list.length) { apprBox.append(el("div", { class: "empty" }, "No approvals waiting.")); return; }
     for (const a of list) {
       const cd = el("span", { class: "countdown badge warn plain", dataset: { expires: a.expires_at } }, "");
       const buttons = el("div", { class: "row" },
@@ -124,7 +126,7 @@ export function mount(root, { store }) {
         a.suggested_factor < 1 ? null : el("button", { class: "btn small", type: "button", onclick: () => answer(a, "half") }, "Approve half"),
         el("button", { class: "btn small", type: "button", onclick: () => answer(a, "reject") }, "Reject"));
       apprBox.append(el("article", { class: "approval", "aria-label": `Approval ${a.id}` },
-        el("div", { class: "approval-title" }, sideBadge(a.side), a.symbol, el("span", { class: "muted small" }, "#" + a.id),
+        el("div", { class: "approval-title" }, badge("Needs approval", "warn"), sideBadge(a.side), a.symbol, el("span", { class: "muted small" }, "#" + a.id),
           el("span", { style: "flex:1" }), cd),
         approvalSummary(a, cur(), digits()),
         a.reasons && a.reasons.length ? el("ul", null, a.reasons.slice(0, 5).map((r) => el("li", null, r))) : null,
@@ -138,6 +140,33 @@ export function mount(root, { store }) {
     for (const b of apprBox.querySelectorAll("button")) b.disabled = true;
     await answerApproval(a, action);
     for (const b of apprBox.querySelectorAll("button")) b.disabled = false;
+  }
+
+  // Trades the bot is waiting to open (view only). Approvals are left out: they are listed above with their buttons.
+  function renderPending(d) {
+    const items = d.items.filter((i) => i.kind !== "approval");
+    const price = (v) => fmtPrice(v, digits());
+    fill(pendingBox, pendingNotes(d),
+      items.map((i) => el("article", { class: "pending-item" },
+        el("div", { class: "approval-title" }, i.side ? sideBadge(i.side) : null, i.name + (i.timeframe ? ` (${i.timeframe})` : "")),
+        el("div", { class: "row small" }, pendingBadge(i),
+          i.expires_at ? el("span", { class: "muted num", title: i.expires_at }, "Expires " + fmtRelative(i.expires_at)) : null),
+        i.level === null ? null : el("div", { class: "small num" },
+          `Entry ${price(i.level)} | SL ${price(i.sl)} | TP ${price(i.tp)}` + (isNum(i.lots) ? ` | up to ${fmtNum(i.lots, 2)} lots` : "")),
+        el("div", { class: "small muted" }, i.status))),
+      items.length || store.approvals.size ? null
+        : el("div", { class: "empty" }, "Nothing is waiting right now. An entry appears when a strategy spots a setup."));
+  }
+
+  let ptoken = 0;
+  async function loadPending() {
+    const my = ++ptoken;
+    try {
+      const d = await api.get("/api/pending", null, { quiet: true });
+      if (my === ptoken) renderPending(d);
+    } catch (e) {
+      if (my === ptoken) fill(pendingBox, errorBox(e));
+    }
   }
 
   function tickCountdowns() {
@@ -176,13 +205,15 @@ export function mount(root, { store }) {
   renderPositions(store.positionList());
   renderApprovals(store.approvalList());
   renderFeed();
+  loadPending();
   const offs = [
     store.on("status", renderStatus),
     store.on("positions", renderPositions),
-    store.on("approvals", renderApprovals),
+    store.on("approvals", (list) => { renderApprovals(list); loadPending(); }),
     store.on("event", onEvent),
   ];
   const timer = setInterval(tickCountdowns, 1000);
+  const pendingTimer = setInterval(loadPending, PENDING_EVERY_MS);
 
   let mini = null, miniSeries = null, miniTimer = null, miniToken = 0;
   try {
@@ -224,7 +255,7 @@ export function mount(root, { store }) {
   window.addEventListener("goldbot:theme", onTheme);
 
   return () => {
-    offs.forEach((f) => f()); clearInterval(timer); clearInterval(miniTimer); miniToken++;
+    offs.forEach((f) => f()); clearInterval(timer); clearInterval(pendingTimer); clearInterval(miniTimer); miniToken++; ptoken++;
     window.removeEventListener("goldbot:theme", onTheme);
     if (ro) ro.disconnect();
     if (mini) mini.destroy();

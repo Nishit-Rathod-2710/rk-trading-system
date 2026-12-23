@@ -1,9 +1,9 @@
 # ruff: noqa: E501  (long lines are fake fixture data in this test-only mock)
-"""Stdlib-only mock of the Gold Bot dashboard API (src/fxbot/dashboard/web/API_CONTRACT.md).
+"""Mock of the Gold Bot dashboard API (src/fxbot/dashboard/web/API_CONTRACT.md).
 
 Serves the static frontend and returns realistic fake JSON for every contract endpoint, including a live SSE
 stream (/api/stream) with a moving XAUUSD price, changing status, positions, approvals and feed events, and the
-two-step confirm flow for control POSTs. No MT5, no database, no extra packages.
+two-step confirm flow for control POSTs. No MT5, no database. Only the trade report download imports fxbot.
 
 Run:
     .venv\\Scripts\\python.exe scripts/dashboard_mock_server.py --port 8090
@@ -15,8 +15,6 @@ Then open http://127.0.0.1:8090/ . Nothing here talks to a broker; all numbers a
 from __future__ import annotations
 
 import argparse
-import csv
-import io
 import json
 import math
 import mimetypes
@@ -719,8 +717,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(401, "unauthorized", "Please sign in.")
                 if path == "/api/stream":
                     return self.stream()
-                if path == "/api/trades" and self.query().get("format") == "csv":
-                    return self.trades_csv()
+                if path == "/api/trades" and self.query().get("format") in ("csv", "xlsx", "docx", "pdf"):
+                    return self.trades_file(self.query()["format"])
                 fn = GET_ROUTES.get(path)
                 if fn is None:
                     raise ApiError(404, "not_found", f"no endpoint {path}")
@@ -824,23 +822,21 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def trades_csv(self):
+    def trades_file(self, fmt: str):
         q = self.query()
         with STATE.lock:
             rows = api_trades(self, q)["trades"]
+            stats = api_stats(self, {**q, "period": "custom"})
         fields = ["id", "ticket", "symbol", "side", "volume", "open_price", "close_price", "sl", "tp", "opened_at", "closed_at",
                   "duration_s", "profit", "swap", "commission", "r_multiple", "initial_risk", "exit_reason", "source",
                   "session", "signal_id"]
-        buf = io.StringIO()
-        w = csv.DictWriter(buf, fieldnames=fields)
-        w.writeheader()
-        for r in rows:
-            w.writerow({k: r.get(k) for k in fields})
-        data = buf.getvalue().encode("utf-8")
+        from fxbot.dashboard import exports  # the real files (needs the project's .venv)
+
+        data = exports.build(fmt, rows, fields, stats, parse_time(stats["from"]), parse_time(stats["to"]))
         frm, to = (q.get("from") or "start")[:10], (q.get("to") or "now")[:10]
         self.send_response(200)
-        self.send_header("Content-Type", "text/csv; charset=utf-8")
-        self.send_header("Content-Disposition", f'attachment; filename="goldbot-trades-{frm}-{to}.csv"')
+        self.send_header("Content-Type", exports.MEDIA_TYPES[fmt])
+        self.send_header("Content-Disposition", f'attachment; filename="goldbot-trades-{frm}-{to}.{fmt}"')
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -935,6 +931,31 @@ def api_positions(h, q):
 
 def api_approvals(h, q):
     return {"approvals": sorted(STATE.approvals.values(), key=lambda a: a["created_at"])}
+
+
+def api_pending(h, q):
+    bid, _ = STATE.bid_ask()
+    t = now()
+
+    def row(kind, strategy, name, side, tf, level, dist, lots, status, ready, since, until):
+        sgn = 1 if side == "buy" else -1
+        return {"kind": kind, "strategy": strategy, "name": name, "symbol": SYMBOL, "side": side, "timeframe": tf,
+                "level": level, "sl": round(level - sgn * dist, 2) if level else None,
+                "tp": round(level + sgn * dist * 1.5, 2) if level else None, "lots": lots, "status": status,
+                "ready": ready, "since": iso(since), "expires_at": iso(until) if until else None, "ticket": None}
+
+    items = [row("approval", "approval", "Waiting for your approval", a["side"], "M15", a["entry"], abs(a["entry"] - a["sl"]),
+                 a["lots_full"], "Approve or reject it on the Overview page or in Telegram", None, t, parse_time(a["expires_at"]))
+             for a in STATE.approvals.values()]
+    items += [
+        row("waiting", "london", "London breakout", "buy", "M15", round(bid - 4.2, 2), 18.5, 0.05,
+            "Checks pass now, waiting for price to come back to the level", True, t - timedelta(minutes=30), t + timedelta(minutes=95)),
+        row("waiting", "crossover", "EMA / SMA 9/21 crossover", "sell", "M15", round(bid + 3.1, 2), 21.0, 0.04,
+            "Blocked for now: MACD histogram +0.41 against the sell", False, t - timedelta(minutes=45), t + timedelta(minutes=80)),
+        row("scheduled", "daily_min", "Daily minimum trade", "buy", "M15", None, 0, None,
+            "Opens at market price from 12:00 UTC, only if no other trade opens first. Side follows the trend at that moment",
+            None, t, t + timedelta(hours=5))]
+    return {"items": items, "blocked": None, "errors": [], "updated_at": iso(t)}
 
 
 def api_events(h, q):
@@ -1187,7 +1208,7 @@ def api_reports(h, q):
 
 GET_ROUTES = {
     "/api/session": api_session, "/api/csrf": api_csrf, "/api/status": api_status, "/api/positions": api_positions,
-    "/api/approvals": api_approvals, "/api/events": api_events, "/api/trades": api_trades, "/api/stats": api_stats,
+    "/api/approvals": api_approvals, "/api/pending": api_pending, "/api/events": api_events, "/api/trades": api_trades, "/api/stats": api_stats,
     "/api/equity": api_equity, "/api/signals": api_signals, "/api/bars": api_bars, "/api/news": api_news,
     "/api/settings": api_settings, "/api/audit": api_audit, "/api/health": api_health, "/api/ai-cost": api_ai_cost,
     "/api/logs": api_logs, "/api/reports": api_reports, "/api/report/monthly": api_report_monthly,

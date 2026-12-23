@@ -1,18 +1,23 @@
-// Trades and performance: closed trades, stats (win rate, profit factor, expectancy, max drawdown, by session /
-// direction / exit reason), equity curve, CSV export and a period picker (PLAN 4.2 item 4), plus the monthly
-// report (PLAN G9) for a chosen calendar month in broker server time.
+// Trades and performance: pending trades (what the bot is waiting to open), closed trades, stats (win rate, profit
+// factor, expectancy, max drawdown, by session / direction / exit reason), equity curve, report export (PDF, Word,
+// Excel, CSV) and a period picker (PLAN 4.2 item 4), plus the monthly report (PLAN G9) for a chosen calendar month
+// in broker server time.
 
 import { api } from "../api.js";
 import { prefs } from "../prefs.js";
 import { cleanSeries, createChart, toSec } from "../charts.js";
-import { card, clear, pageHead, cssVar, el, errorBox, fmtDuration, fmtFrac, fmtMoney, fmtNum, fmtPct, fmtPrice, loading, pnl,
-  rSpan, sideBadge, table, tile, timeEl, fill } from "../ui.js";
+import { card, clear, pageHead, cssVar, el, errorBox, fmtDuration, fmtFrac, fmtMoney, fmtNum, fmtPct, fmtPrice,
+  fmtRelative, loading, menuButton, pnl,
+  rSpan, sideBadge, table, tile, timeEl, fill, PENDING_EVERY_MS, pendingBadge, pendingNotes } from "../ui.js";
 
 const EVENT_LABELS = { kill_switch: "Kill switch ON", kill_switch_reset: "Kill switch reset", daily_limit: "Daily loss limit" };
 
 function isoMonth(d) {
   return d.toISOString().slice(0, 7);
 }
+
+const EXPORTS = [["pdf", "PDF", "To read or print"], ["docx", "Word (DOCX)", "To edit or share"],
+  ["xlsx", "Excel (XLSX)", "Summary and all trade fields"], ["csv", "CSV", "Raw data"]];
 
 const PERIODS = [["today", "Today"], ["week", "This week"], ["month", "This month"], ["all", "All"], ["custom", "Custom"]];
 
@@ -44,7 +49,13 @@ export function mount(root, { store }) {
       prefs.set("trades.custom", { from: st.from, to: st.to });
       return load();
     } }, "Apply"));
-  const csv = el("a", { class: "btn", href: "#", download: "" }, "Export CSV");
+  let exportRange = null; // the period on screen, so the file always matches the table
+  const exporter = menuButton("Export", EXPORTS.map(([format, label, hint]) => ({ label, hint, onSelect: () => {
+    const a = el("a", { download: "", href: "/api/trades?" + new URLSearchParams({ ...exportRange, format, limit: "5000" }) });
+    document.body.append(a); a.click(); a.remove();
+  } })), { label: "Export the closed trades of this period" });
+  exporter.button.disabled = true;
+  const pendingBox = el("div", null, loading());
   const tilesBox = el("div", { class: "grid tiles" });
   const breakBox = el("div", { class: "grid cols-3" });
   const tradesBox = el("div", null, loading());
@@ -55,10 +66,11 @@ export function mount(root, { store }) {
   const monthBox = el("div", null, loading());
 
   root.append(
-    pageHead("Trades and performance", "Closed trades, performance stats, the equity curve and the monthly report.", seg, csv),
+    pageHead("Trades and performance", "Pending orders, closed trades, performance stats, the equity curve and the monthly report.", seg, exporter.root),
     customBox,
     el("div", { class: "stack" },
       tilesBox,
+      card("Pending orders", pendingBox, { id: "tr-pending", flush: true }),
       card("Equity curve", el("div", null, eqBox, eqNote), { id: "tr-equity" }),
       breakBox,
       card("Closed trades", tradesBox, { id: "tr-list", flush: true }),
@@ -133,6 +145,36 @@ export function mount(root, { store }) {
     ], list, { empty: "No closed trades in this period.", maxHeight: 560, caption: "Closed trades" }));
   }
 
+  function renderPending(d) {
+    const digits = (store.status && store.status.digits) || 2;
+    const price = (v) => fmtPrice(v, digits);
+    fill(pendingBox, pendingNotes(d), table([
+      { label: "Type", render: pendingBadge },
+      { label: "Setup", render: (i) => i.name + (i.timeframe ? ` (${i.timeframe})` : "") },
+      { label: "Side", render: (i) => (i.side ? sideBadge(i.side) : "-") },
+      { label: "Entry level", align: "r", render: (i) => (i.level === null ? "Market" : price(i.level)) },
+      { label: "SL", align: "r", render: (i) => price(i.sl) },
+      { label: "TP", align: "r", render: (i) => price(i.tp) },
+      { label: "Max lots", align: "r", render: (i) => fmtNum(i.lots, 2) },
+      { label: "Status", render: (i) => el("span", { class: "pending-status" }, i.status) },
+      { label: "Expires", align: "r", render: (i) => (i.expires_at ? el("span", { class: "num", title: i.expires_at }, fmtRelative(i.expires_at)) : "-") },
+    ], d.items, { empty: "Nothing is waiting right now. A row appears when a strategy spots a setup.", stackOnMobile: true,
+      caption: "Pending orders" }),
+    el("p", { class: "small muted pending-note" }, "The bot opens these at market price when price returns to the level. "
+      + "SL, TP and lots are estimates, and Jev can still make a trade smaller or skip it."));
+  }
+
+  let ptoken = 0;
+  async function loadPending() {
+    const my = ++ptoken;
+    try {
+      const d = await api.get("/api/pending", null, { quiet: true });
+      if (my === ptoken) renderPending(d);
+    } catch (e) {
+      if (my === ptoken) fill(pendingBox, errorBox(e));
+    }
+  }
+
   function renderMonthly(r, cur) {
     const best = r.best_trade, worst = r.worst_trade;
     const sg = r.signals, jev = r.jev, ai = r.ai;
@@ -199,7 +241,8 @@ export function mount(root, { store }) {
       const stats = await api.get("/api/stats", q);
       if (my !== token) return;
       const range = { from: stats.from, to: stats.to };
-      csv.href = "/api/trades?" + new URLSearchParams({ ...range, format: "csv", limit: "5000" }).toString();
+      exportRange = range;
+      exporter.button.disabled = false;
       const [tr, eqr] = await Promise.all([
         api.get("/api/trades", { ...range, limit: 5000 }),
         api.get("/api/equity", { ...range, max_points: 1000 }),
@@ -227,10 +270,17 @@ export function mount(root, { store }) {
   eqColours();
   load();
   loadMonthly();
+  loadPending();
+  const pendingTimer = setInterval(loadPending, PENDING_EVERY_MS);
+  const offs = [store.on("approvals", loadPending)];
   const onTheme = () => eqColours(); // the chart itself (background, grid, text) recolours in charts.js
   window.addEventListener("goldbot:theme", onTheme);
   return () => {
     window.removeEventListener("goldbot:theme", onTheme);
+    clearInterval(pendingTimer);
+    ptoken++;
+    offs.forEach((off) => off());
+    exporter.destroy();
     if (eq) eq.destroy();
   };
 }

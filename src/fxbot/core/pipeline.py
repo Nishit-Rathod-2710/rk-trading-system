@@ -51,7 +51,7 @@ from fxbot.storage.models import AiVerdict, Signal, StateKV, Trade
 from fxbot.strategy import filters
 from fxbot.strategy.alignment import closed_trend_bars
 from fxbot.strategy.research_rules import LondonParams, london_columns, london_evaluate
-from fxbot.strategy.retest import crossover_retest_evaluate, london_retest_evaluate
+from fxbot.strategy.retest import cross_bar_leg, crossover_retest_evaluate, london_retest_evaluate
 from fxbot.strategy.rules import evaluate, trend_direction
 from fxbot.strategy.s5_rules import S5Params, s5_columns, s5_evaluate
 from fxbot.strategy.setups import NAMES as SETUP_NAMES
@@ -268,7 +268,7 @@ class Pipeline:
         return memory_streak([(t.profit or 0.0) for t in closed])
 
     def _strategy_of(self, sig: CandidateSignal) -> str:
-        """Which strategy produced ``sig``: crossover, add_on, test, or the main rule set's name."""
+        """Which strategy produced ``sig``: crossover, crossover_m5, add_on, test, or the main rule set's name."""
         if sig.context.get("strategy"):
             return sig.context["strategy"]
         if sig.context.get("add_on"):
@@ -375,13 +375,14 @@ class Pipeline:
                                context={"leg_id": leg, "add_on": True, "opposing_sr": None,
                                         "support_line": None, "resistance_line": None})
 
-    async def on_bar_close_crossover(self, symbol: str, now_utc: datetime | None = None) -> Outcome:
-        """Crossover experiment (``strategy.crossover``), run at each close of its entry bar (H1). Same steps as a
-        main signal after the rules: limits, verification, news, Jev, sizing, mode."""
-        cx = self.s.strategy.crossover
+    async def on_bar_close_crossover(self, symbol: str, now_utc: datetime | None = None,
+                                     name: str = "crossover") -> Outcome:
+        """A crossover strategy (``strategy.crossover`` or ``strategy.crossover_m5``), run at each close of its entry
+        bar. Same steps as a main signal after the rules: limits, verification, news, Jev, sizing, mode."""
+        cx = self.s.strategy.crossovers[name]
         now_utc = now_utc or datetime.now(UTC)
         if not cx.enabled:
-            return Outcome(symbol, "no_signal", "crossover experiment off")
+            return Outcome(symbol, "no_signal", f"{name}: off")
         ok, why = self.state.can_open_new_trades(symbol)
         if not ok:
             return Outcome(symbol, "skipped", why)
@@ -397,13 +398,17 @@ class Pipeline:
             res = crossover_retest_evaluate(symbol, trend, entry, self.s.strategy, cx.entry, prm)
         else:
             res = s5_evaluate(symbol, trend, entry, self.s.strategy, cx.entry, prm)
-        res = filters.apply_result(res, trend, entry, self.s.strategy)
+        if cx.filters:
+            res = filters.apply_result(res, trend, entry, self.s.strategy)
         if res.signal is None:
-            return Outcome(symbol, "no_signal", f"crossover: {res.reject_reason or ''}")
+            return Outcome(symbol, "no_signal", f"{name}: {res.reject_reason or ''}")
         sig = res.signal
+        if not cx.one_per_day:
+            sig.context["leg_id"] = cross_bar_leg(symbol, name, sig.context.get("cross_bar") or sig.bar_time,
+                                                  "up" if sig.direction == "buy" else "down")
         if self._leg_decided(sig.context.get("leg_id", "")):
-            return Outcome(symbol, "no_signal", "crossover: same setup already decided")
-        sig.context["strategy"] = "crossover"
+            return Outcome(symbol, "no_signal", f"{name}: same setup already decided")
+        sig.context["strategy"] = name
         sig.reasons.insert(0, f"Crossover ({cx.entry}/{cx.trend}): EMA/SMA {cx.pair}"
                               + (" at the retest" if sig.context.get("retest") else ""))
         return await self._process(sig, entry, now_utc)
@@ -441,8 +446,8 @@ class Pipeline:
     def _own_risk_pct(self, sig: CandidateSignal) -> float | None:
         """A strategy's own base risk per trade (crossover or a setup), None = risk.risk_per_trade_pct."""
         name = self._strategy_of(sig)
-        if name == "crossover":
-            return self.s.strategy.crossover.risk_pct
+        if name in self.s.strategy.crossovers:
+            return self.s.strategy.crossovers[name].risk_pct
         cfg = self.s.strategy.setups.get(name)
         return cfg.risk_pct if cfg is not None else None
 

@@ -76,7 +76,7 @@ class Trade(Base):
     # MT5 login the trade was opened on. Jev's trade memory and the loss-streak cooldown only use the current
     # account's trades; rows from before this column existed are NULL (old accounts).
     account_login: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
-    strategy: Mapped[str | None] = mapped_column(String(16), nullable=True)  # london | crossover | add_on | manual
+    strategy: Mapped[str | None] = mapped_column(String(16), nullable=True)  # london | crossover | crossover_m5 | ...
 
 
 class OrderLog(Base):

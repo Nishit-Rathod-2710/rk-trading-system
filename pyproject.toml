@@ -32,6 +32,11 @@ dependencies = [
     "python-multipart>=0.0.33",
     # HTTPS certificate for the remote dashboard (scripts/make_dashboard_cert.py)
     "cryptography>=44,<47",  # 51.x was blocked by Smart App Control on the dev PC (2026-12-04), 46.x loads
+    # Trade report exports (dashboard/exports.py): Excel, Word, PDF. lxml 6.2 and pillow 13.0 load under Smart App
+    # Control (checked 2026-12-23).
+    "openpyxl>=3.1,<4",
+    "python-docx>=1.2,<2",
+    "reportlab>=5.2,<6",
 ]
 
 [project.optional-dependencies]

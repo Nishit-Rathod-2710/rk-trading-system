@@ -50,7 +50,7 @@ The bot trades **demo only**: it refuses a live account unless you change two se
 | Logs | `logs\watchdog.log` (starts and restarts), `logs\console.log` (what the bot prints) |
 | Stop for good | create an empty file `deploy\STOP`, then close the bot window or `schtasks /end /tn GoldBot` |
 | Start again | delete `deploy\STOP`, then `schtasks /run /tn GoldBot` |
-| Update the code | stop the bot, unzip the new version over the folder (keep `.env` and `data\`), start it |
+| Update the code | stop the bot, unzip the new version over the folder (keep `.env` and `data\`), run `deploy\setup_vps.ps1` again (adds new packages), start it |
 | Stuck or silent | the "GoldBot DeadMan" task sends a Telegram alert when the heartbeat is older than 2 minutes |
 
 By default the dashboard is only reachable on the VPS itself (`127.0.0.1`). To open it from your phone or laptop, follow
@@ -59,6 +59,10 @@ section E.
 ## D. What the bot does now (3 Dec 2026)
 
 - Normal strategies (London breakout, crossover) with the client rules, as before.
+- **M5 crossover (24 Dec 2026):** EMA 21 / SMA 50 cross on 5-minute bars, next to the other strategies. Turn it off with
+  `strategy.crossover_m5.enabled: false`.
+- **Lot size (24 Dec 2026):** the bot trades 0.01 lot (`risk.max_lots`); trades you place by hand may be up to 0.5 lot
+  (`risk.manual_max_lots`).
 - **Daily minimum trade:** if nothing has opened by 12:00 UTC (server day), the bot places one small trade in the H1
   trend direction (risk 0.5%, stop 1.5 ATR, target 1.5R), retrying every 15 minutes until 20:00 UTC. It skips only
   when something critical applies: paused or kill switch (including the 2-losses-a-day and 5-losses-a-week stops and the

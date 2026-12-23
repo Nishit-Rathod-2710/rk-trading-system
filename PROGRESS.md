@@ -53,6 +53,71 @@ Session 12 below. Tests: **239 passed**, ruff clean.
 
 ---
 
+## 2026-12-24: Session 25 (Pending orders card on the Overview page)
+
+Nishit: a Pending orders card on the Overview tab in place of the Pending approvals card.
+
+- The card lists every setup the bot is waiting to open (side, strategy, entry, SL, TP, lots, status, expiry), from
+  `GET /api/pending`, refreshed every 30 s. "Details" opens the full table on the Trades page.
+- Trades that need an approval are at the top of the same card with Approve / Approve half / Reject and the countdown:
+  it is the only place in the dashboard to answer them.
+- Checked in Edge against the mock server: 12 of 12 page checks (Overview and Trades), reject works. Dashboard and
+  pending tests: 28 passed.
+
+## 2026-12-24: Session 24 (M5 crossover on the demo bot, manual trades without the 0.01 cap)
+
+Nishit: "yes, add the M5 rule to the demo bot. Also remove the cap of 0.01 lot on manual trade". Loss stops unchanged.
+
+- **`strategy.crossover_m5`**: EMA 21 / SMA 50 cross on M5, entry at the retest, 3 ATR stop, 1.5R, 12 h limit, 0.01 lot, no
+  EMA / MACD / RSI or H1 trend checks (the version that passed). Same limits, news blackout, spread check and Jev as the
+  other rules. New options on both crossovers: `filters`, `one_per_day` (false = one decision per cross).
+- **Timing**: `check_bars` now looks at the M5 bar on every check, not only at M15 closes. Its trades are managed on M5
+  bars (rules only); Jev reviews them at the M15 close with the others. Shown under Pending orders too.
+- **Manual trades**: `risk.manual_max_lots: 0.5` (dashboard and Telegram), the client's hard limit as before; the 0.1 lot per
+  1,000 USD and 2% risk limits still apply. The bot itself stays at `risk.max_lots: 0.01`, add-ons included.
+- **Backtest next to the live rules** (`scripts/m5_live_combo.py`, live limits, no Jev / news / add-ons / daily minimum),
+  May to Dec 2026: 1.0 to 2.4 trades a day, PF 1.09 to 1.35, net +207 to +1,152 USD, max drop 339 to 235 USD. Aug 2025
+  to Apr 2026: PF 1.35 to 1.19, net unchanged (+808 USD). A demo forward test, not a proven edge (see Session 23).
+- Tests: 390 passed, 1 failed (the same old dashboard address test). The live evaluator on the last 600 bars gave the
+  backtest's signals at all 400 sampled real M5 bars. **Not on the VPS until it is deployed.**
+
+## 2026-12-24: Session 23 (0.01 lot cap, M5 backtest)
+
+Nishit: "start task 2 with the 0.01 lot cap and M5 backtest". Live entries and the loss stops are unchanged.
+
+- **0.01 lot**: `risk.max_lots` 0.5 to 0.01 (every trade, add-ons and manual trades included; manual trades freed again in Session 24). The 0.5 hard limit stays.
+  Not on the VPS yet: deploy, or set "Max lots per trade" to 0.01 on the dashboard Settings page.
+- **M5 history**: STARTRADER demo, 28 Jul 2025 to 23 Dec 2026 (the terminal keeps 100,000 bars), in `data/history_m5`.
+- **`scripts/m5_research.py`** (pass mark fixed first in `reports/m5_preregistration.md`; train Aug 2025 to Apr 2026, test
+  May to Dec 2026; no Jev, no news blackout; 0.20 USD spread floor plus slippage; 0.01 lot). The mask signals were
+  checked against the live evaluators: 0 mismatches on 1,500 bars.
+  - 65 rule settings at 1R and 1.5R: only the EMA 21 / SMA 50 cross with retest (3 ATR stop, no filters) passes, at
+    both targets (test PF 1.25 / 1.27, 2.8 a day). Weak evidence: best of 65, t about 2, train and test results of the
+    settings are unrelated (correlation 0.02), and on M15 from Oct 2022 to Jul 2025 the same rule loses (PF 0.95).
+  - Best five rules together at 1.5R, trades a day / test PF: 3.2 / 1.11 under the live limits (last 3 months 0.80), 8.4 /
+    1.04 without the loss stops, 14.2 / 1.06 also without entry spacing and same direction only (about break-even).
+  - Every rule together without the loss stops: 19.5 a day, test PF 1.01. 1.5R did better than 1R in most sets.
+  - The weekly stop is what caps the count: 8 losses a week at about 50% wins is about 16 trades a week, 3 a day.
+  - The live M15 crossover also allows only one buy and one sell decision a day (`crossover_leg` is per day).
+- Tests: 384 passed, 1 failed (`test_dashboard_url_uses_https_and_a_readable_host`, failing before this work too).
+
+## 2026-12-23: Session 22 (report exports, pending orders; branch `feature/report-exports-pending-orders`)
+
+- **Export menu** on the Trades page: PDF, Word, Excel or CSV of the period on screen (`dashboard/exports.py`, built in a
+  thread so a long file does not hold up the bot). New packages: openpyxl, python-docx, reportlab (with lxml and
+  pillow; all load under Smart App Control). **The VPS needs `deploy\setup_vps.ps1` run again after the update**;
+  without it the bot and CSV still work and the other formats say what is missing.
+- **Pending orders** on the Trades page (`core/pending.py`, `GET /api/pending`): setups waiting for their retest
+  (London, crossover, smc, tline), the daily minimum trade, open approval cards and real MT5 pending orders. View
+  only: entries are still market orders and no trading rule changed. The strategies' own passes report the armed
+  setup, and tests check that every entry was listed as waiting one bar earlier.
+- Not changed, plan only: 0.01 lot and more trades a day. Lots above 0.01 come from risk-based sizing
+  (`risk.max_lots` is 0.5).
+- Known: `test_dashboard_url_uses_https_and_a_readable_host` fails since before this branch (the orchestrator now
+  returns the VPS address, the test expects a placeholder).
+
+---
+
 ## 2026-12-16: Session 21 (quieter Telegram, multi-strategy setups; branch `feature/multi-strategy-quiet-telegram`)
 
 ### Telegram (dashboard unchanged)

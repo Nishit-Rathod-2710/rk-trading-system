@@ -120,11 +120,14 @@ class Executor:
         return abs(float(p))
 
     async def size(self, symbol: str, direction: str, entry: float, sl: float, spec: SymbolSpec, equity: float,
-                   factor: float, max_risk_pct: float | None = None) -> SizeResult:
-        """``max_risk_pct``: what is left of the total open-risk cap; the trade's risk is capped to it."""
+                   factor: float, max_risk_pct: float | None = None, manual: bool = False) -> SizeResult:
+        """``max_risk_pct``: what is left of the total open-risk cap; the trade's risk is capped to it. ``manual``: a
+        trade placed by hand, which has its own lot cap (``risk.manual_max_lots``)."""
+        r = self.s.risk
         lpl = await self.loss_per_lot(symbol, direction, entry, sl)
         return size_from_loss_per_lot(equity, self.s.risk.risk_per_trade_pct, lpl, spec, factor, max_risk_pct,
-                                      lot_ceiling(equity, self.s.risk.max_lots_per_1000_equity, self.s.risk.max_lots),
+                                      lot_ceiling(equity, r.max_lots_per_1000_equity,
+                                                  r.manual_lot_cap if manual else r.max_lots),
                                       self.s.risk.min_lot_budget_multiple)
 
     async def position_risk(self, p) -> float | None:

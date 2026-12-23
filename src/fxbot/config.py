@@ -122,6 +122,8 @@ class CrossoverCfg(BaseModel):
     tp_r: float = Field(2.5, gt=0)
     max_hours: float = Field(48, gt=0)
     risk_pct: float | None = Field(None, gt=0)  # None = risk.risk_per_trade_pct
+    filters: bool = True  # also the client EMA / MACD / RSI checks (strategy.filters)
+    one_per_day: bool = True  # True: one decision per day and direction; False: one per cross
 
 
 class SetupCfg(BaseModel):
@@ -164,6 +166,7 @@ class StrategyCfg(BaseModel):
     rule_set: Literal["pullback", "london"] = "pullback"
     london: LondonCfg = LondonCfg()
     crossover: CrossoverCfg = CrossoverCfg()
+    crossover_m5: CrossoverCfg = CrossoverCfg()  # second crossover (24 Dec 2026), trades: strategy = crossover_m5
     daily_min: DailyMinCfg = DailyMinCfg()
     setups: dict[str, SetupCfg] = Field(default_factory=dict)  # smc | zone | tline | emafib
     ema: EmaCfg = EmaCfg()
@@ -180,6 +183,11 @@ class StrategyCfg(BaseModel):
     min_sl_price: float | None = Field(None, ge=0)  # optional floor on the stop distance in price (USD for gold)
     min_trend_slope_atr: float = Field(0.0, ge=0)  # trend-strength filter, 0 = off
     trend_slope_bars: int = Field(10, ge=1)
+
+    @property
+    def crossovers(self) -> dict[str, CrossoverCfg]:
+        """Every crossover strategy by its name (= ``Trade.strategy``)."""
+        return {"crossover": self.crossover, "crossover_m5": self.crossover_m5}
 
     @model_validator(mode="after")
     def _setups_known(self):
@@ -234,12 +242,17 @@ class RiskCfg(BaseModel):
     max_lots_per_1000_equity: float | None = Field(None, gt=0)
     min_lot_budget_multiple: float = Field(1.0, ge=1.0)  # min lot allowed if it risks up to this x the budget
     max_lots: float | None = Field(None, gt=0)  # absolute lot ceiling per trade (client: 0.5 on gold); None = off
+    manual_max_lots: float | None = Field(None, gt=0)  # the same for manual trades; None = max_lots
     loss_streak_cooldown: CooldownCfg = CooldownCfg()
     # Client rules (2 Dec 2026): this many losing trades in a row on one server day = no more entries that day;
     # this many losing trades in one week (Mon to Fri, server time) = no entries until next week (review). None = off
     max_losses_in_row_per_day: int | None = Field(None, ge=1)
     max_losses_per_week: int | None = Field(None, ge=1)
     session: SessionCfg = SessionCfg()
+
+    @property
+    def manual_lot_cap(self) -> float | None:
+        return self.max_lots if self.manual_max_lots is None else self.manual_max_lots
 
 
 class TrailingCfg(BaseModel):
@@ -504,8 +517,9 @@ def check_hard_limits(s: Settings, h: HardLimits) -> None:
         (r.min_free_margin_pct >= h.min_free_margin_pct_min, "min_free_margin_pct", h.min_free_margin_pct_min),
         (r.min_reward_risk >= h.min_reward_risk_min, "min_reward_risk", h.min_reward_risk_min),
     ]
-    if s.strategy.crossover.risk_pct is not None:
-        cap(s.strategy.crossover.risk_pct, h.risk_per_trade_pct_max, "strategy.crossover.risk_pct")
+    for name, cx in s.strategy.crossovers.items():
+        if cx.risk_pct is not None:
+            cap(cx.risk_pct, h.risk_per_trade_pct_max, f"strategy.{name}.risk_pct")
     if h.daily_min_risk_pct_max is not None and s.strategy.daily_min.enabled:
         checks.append((s.strategy.daily_min.risk_pct <= h.daily_min_risk_pct_max, "strategy.daily_min.risk_pct",
                        h.daily_min_risk_pct_max))
@@ -513,6 +527,8 @@ def check_hard_limits(s: Settings, h: HardLimits) -> None:
         cap(s.ai.max_risk_pct, h.risk_per_trade_pct_max, "ai.max_risk_pct")
     if h.max_lots_max is not None:  # switching the lot cap off counts as above the ceiling
         checks.append((r.max_lots is not None and r.max_lots <= h.max_lots_max, "max_lots", h.max_lots_max))
+        if r.manual_max_lots is not None:
+            checks.append((r.manual_max_lots <= h.max_lots_max, "manual_max_lots", h.max_lots_max))
     if h.max_losses_in_row_per_day_max is not None:  # switching the rule off counts as above the ceiling
         checks.append((r.max_losses_in_row_per_day is not None and
                        r.max_losses_in_row_per_day <= h.max_losses_in_row_per_day_max, "max_losses_in_row_per_day",

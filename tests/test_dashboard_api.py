@@ -142,6 +142,13 @@ def test_read_endpoints_return_contract_shapes(orch):
         assert csv_resp.text.splitlines()[0] == ("id,ticket,symbol,side,volume,open_price,close_price,sl,tp,opened_at,"
                                                  "closed_at,duration_s,profit,swap,commission,r_multiple,initial_risk,"
                                                  "exit_reason,source,session,signal_id")
+        for fmt, magic in (("pdf", b"%PDF-"), ("docx", b"PK"), ("xlsx", b"PK")):
+            f = c.get("/api/trades", params={"format": fmt})
+            assert f.status_code == 200 and f.content.startswith(magic), fmt
+            assert f.headers["content-disposition"].endswith(f'.{fmt}"')
+        assert c.get("/api/trades", params={"format": "doc"}).status_code == 400
+        pend = c.get("/api/pending").json()
+        assert pend["items"] == [] and pend["errors"] == [] and pend["updated_at"].endswith("Z")
         stats = c.get("/api/stats", params={"period": "all"}).json()
         assert (stats["trades"], stats["wins"], stats["losses"], stats["net_profit"]) == (2, 1, 1, 200.0)
         assert stats["profit_factor"] == 2.0 and stats["win_rate"] == 0.5 and stats["max_drawdown_pct"] == 1.0
