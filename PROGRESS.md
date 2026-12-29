@@ -53,6 +53,12 @@ Session 12 below. Tests: **239 passed**, ruff clean.
 
 ---
 
+## 2026-12-30: Session 27 (wider trailing gap)
+
+Nishit: widen the trailing gap. `trade_management.live_trail` now starts at +20 USD, 15 USD behind (5 USD locked), and
+narrows to 10 USD at +40 USD (was 8 to 5 USD from +10). Same backtest as Session 26: net 565 USD instead of 243, PF 1.19
+instead of 1.08; the rules before Session 26 made 1,197 USD. The best of only four gaps tried on one period.
+
 ## 2026-12-29: Session 26 (scale-in, live trailing stop, booking in consolidation)
 
 Nishit: add trades up to 3 or 4 while in profit (0.10 lot in total, inside the day loss limit), a trailing stop from a 10

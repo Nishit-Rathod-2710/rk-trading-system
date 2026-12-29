@@ -48,12 +48,12 @@ def test_real_config_and_hard_limit():
     assert (r.max_bot_positions, r.max_total_bot_lots, r.scale_in_only_in_profit) == (4, 0.10, True)
     assert (r.max_lots, r.manual_max_lots) == (0.01, 0.5)  # unchanged: 0.01 lot a bot trade, 0.5 by hand
     lt = tm.live_trail
-    assert (lt.start_profit, lt.gap_start, lt.gap_end, lt.gap_end_profit, lt.target_r) == (10, 8, 5, 20, 2.5)
+    assert (lt.start_profit, lt.gap_start, lt.gap_end, lt.gap_end_profit, lt.target_r) == (20, 15, 10, 40, 2.5)
     assert tm.consolidation.enabled and lt.enabled and not tm.trailing.enabled
     with pytest.raises(ValueError, match="max_total_bot_lots"):
         prepare_setting(s, h, "risk.max_total_bot_lots", "0.11")
     with pytest.raises(ValueError, match="gap_start"):
-        prepare_setting(s, h, "trade_management.live_trail.gap_start", "11")
+        prepare_setting(s, h, "trade_management.live_trail.gap_start", "21")
     s.risk.max_total_bot_lots = None
     with pytest.raises(LimitViolation):
         check_hard_limits(s, h)
@@ -113,6 +113,13 @@ def gold_pos(direction="buy", entry=3600.0, r=20.0, volume=0.01):
 
 def test_gap_narrows_from_8_to_5():
     assert [trail_gap(g, TRAIL) for g in (10, 15, 20, 40)] == [8, 6.5, 5, 5]
+
+
+def test_live_tuning_locks_5_usd_at_plus_20():
+    cfg = real_load_settings()[0].trade_management.live_trail
+    p = gold_pos()
+    assert on_live_price(p, 3619.9, cfg).new_sl is None
+    assert [on_live_price(p, 3600.0 + g, cfg).new_sl for g in (20, 30, 40, 50)] == [3605, 3617.5, 3630, 3640]
 
 
 @pytest.mark.parametrize("direction", ["buy", "sell"])
@@ -185,6 +192,7 @@ def live(tmp_path):
     s, _ = real_load_settings()
     s = s.model_copy(deep=True)
     s.ai.manage.enabled = False
+    s.trade_management.live_trail = TRAIL.model_copy()  # 8 to 5 USD from +10, whatever the live tuning is
     gw = FakeGateway(symbols={"XAUUSD": gold_ns()}, equity=5000.0)
     gw.frames[("XAUUSD", "M15")] = frame(np.arange(3300, 3600, 5.0))
     gw.ticks["XAUUSD"] = (3600.0, 3600.2)

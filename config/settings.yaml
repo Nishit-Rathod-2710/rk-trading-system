@@ -164,10 +164,11 @@ trade_management:              # 18 Nov meeting: book profit, then ride the move
   breakeven_at_r: 1.5          # stop to breakeven at +1.5R (only if the lock above is off)
   partial: {enabled: true, at_r: 1.5, fraction: 0.5, remove_tp: true}  # book half at +1.5R, rest has no target
   trailing: {enabled: false, atr_mult: 2.5}   # off since 29 Dec 2026: live_trail below took over (was 2.5 x ATR)
-  # 29 Dec 2026, Nishit: at +10 USD (gold price move) the stop starts to follow the live price, checked every 2 s:
-  # 8 USD behind at first (2 USD locked), narrowing to 5 USD at +20 USD and beyond. It never moves back. When it
-  # starts, a bot trade's 1.5R target moves out to 2.5R. All in USD per ounce.
-  live_trail: {enabled: true, start_profit: 10, gap_start: 8, gap_end: 5, gap_end_profit: 20, min_step: 0.5,
+  # 30 Dec 2026, Nishit: at +20 USD (gold price move) the stop starts to follow the live price, checked every 2 s:
+  # 15 USD behind at first (5 USD locked), narrowing to 10 USD at +40 USD and beyond. It never moves back. When it
+  # starts, a bot trade's 1.5R target moves out to 2.5R. All in USD per ounce. A trade whose 1.5R target is closer than
+  # 20 USD closes there first. Was 8 to 5 USD from +10 (29 Dec): backtest net 243 USD, this one 565 USD.
+  live_trail: {enabled: true, start_profit: 20, gap_start: 15, gap_end: 10, gap_end_profit: 40, min_step: 0.5,
                target_r: 2.5, check_seconds: 2}
   # 29 Dec 2026, Nishit: price goes flat (6 M15 bars = 1.5 h inside 1.5 ATR, about 11 USD, the calmest 14% of active
   # hours May to Dec 2026): book part of the profit, once per flat stretch. Half of the 0.01 lot trades close, the most
