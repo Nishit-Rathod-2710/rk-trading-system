@@ -5,6 +5,12 @@ partial profit booking / breakeven / trailing / time exit / Supertrend-flip exit
 trade like a human trader (``ai.jev_manage``: hold, tighten, book half, close; it can only take risk off), and
 records positions the broker closed. Before a high-impact news event it moves profitable trades to breakeven.
 
+Two rules of 29 Dec 2026 work on top of that:
+  * ``trail_live`` runs every few seconds on the live price (``trade_management.live_trail``), between bar closes,
+  * ``book_consolidation`` books part of the profit when price goes flat (``trade_management.consolidation``).
+Because the live stop can move while a slower step (Jev's review) is still waiting, every stop change goes through
+``_modify``: one at a time, on the position as it is at that moment, and never looser than the stop it has now.
+
 Every ticket is handled on its own (gold may hold up to N positions on one symbol): its own DB row, initial SL,
 breakeven flag, open time and close sync. ``reconcile`` adds a DB row for any bot position the DB does not know
 (for example after a crash between order send and DB write), so it is managed and synced like the others.
@@ -12,26 +18,40 @@ breakeven flag, open time and close sync. ``reconcile`` adds a DB row for any bo
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 
 import MetaTrader5 as mt5
+import pandas as pd
 from sqlalchemy import select
 
 from fxbot.ai.jev import JevError
 from fxbot.ai.jev_manage import JevManager, ManageAnswer, answer_text
 from fxbot.ai.snapshot import trading_session
 from fxbot.config import Settings
-from fxbot.core.notifier import Notifier
+from fxbot.core.notifier import Notifier, no_telegram
 from fxbot.indicators import add_indicators
 from fxbot.logging_setup import get_logger
 from fxbot.mt5.market_data import MarketData, SymbolSpec
 from fxbot.storage.db import Database
-from fxbot.storage.models import AiVerdict, Trade
+from fxbot.storage.models import AiVerdict, StateKV, Trade
 from fxbot.timeutil import server_to_utc
 from fxbot.trading.executor import Executor
-from fxbot.trading.management import SAFE_SL_REASONS, Bar, Position, on_bar_close, partial_volume
+from fxbot.trading.management import (
+    SAFE_SL_REASONS,
+    Bar,
+    Holding,
+    Position,
+    consolidation_due,
+    consolidation_flags,
+    on_bar_close,
+    on_live_price,
+    partial_volume,
+    plan_consolidation,
+)
 
 log = get_logger(__name__)
+TRAIL_RETRY = timedelta(seconds=30)  # after the broker refused a live stop change, leave that trade alone this long
 
 DEAL_REASONS = {
     mt5.DEAL_REASON_SL: "sl", mt5.DEAL_REASON_TP: "tp", mt5.DEAL_REASON_SO: "stop_out",
@@ -56,6 +76,9 @@ class LiveManager:
         self.jev = jev  # Jev trade manager (None = rules only)
         self.context = context  # the Pipeline: market_context(), memory_for(), news, for Jev's state
         self.protected: set[str] = set()  # news events whose pre-event protection already ran
+        self._sl_lock = asyncio.Lock()  # one stop change at a time (bar close, live trailing, Jev, news)
+        self._trail_wait: dict[int, datetime] = {}  # ticket -> no live trailing before this time (broker refused)
+        self._trail_failed: set[int] = set()  # tickets whose refused stop change was already reported
 
     def _own_management(self, strategy: str | None) -> tuple[str, float] | None:
         """(entry TF, time limit in hours) for a strategy managed on its own bars: a crossover, or a setup whose
@@ -102,7 +125,8 @@ class LiveManager:
                 opened = _aware(t.opened_at) if t else server_to_utc(datetime.fromtimestamp(p.time, UTC))
                 partial_done = bool(t and p.volume < (t.volume or 0) - 1e-9)  # MT5 keeps the ticket, volume shrinks
             pos = Position(symbol, direction, p.price_open, p.sl, p.tp, p.volume, opened, 0.0,
-                           initial_sl=initial_sl, breakeven_done=be_done or partial_done, partial_done=partial_done)
+                           initial_sl=initial_sl, breakeven_done=be_done or partial_done, partial_done=partial_done,
+                           can_split=self._can_split(p, spec))
             be_buffer = spread + 2 * spec.point
             p_bar, p_cfg = bar, self.s.trade_management
             if own_tf is not None:  # crossover / a setup: managed on its own bars and time limit, as backtested
@@ -125,9 +149,13 @@ class LiveManager:
                 actions.append(await self._book_partial(p, symbol, direction, spec, d.partial_fraction, d.new_sl,
                                                         "partial", now_utc, at))
             elif d.new_sl is not None:
-                actions.append(await self._move_sl(p, symbol, spec, d.new_sl, p.tp, d.sl_reason or "", now_utc))
+                actions.append(await self._move_sl(p, symbol, spec, d.new_sl, d.sl_reason or "", now_utc))
             else:
                 review[p.ticket] = (p, pos, direction, p_bar)
+        if strategy is None:
+            done = await self.book_consolidation(symbol, df, spec, now_utc)
+            actions += done.values()
+            review = {t: v for t, v in review.items() if t not in done}
         if review and strategy is None and self.jev is not None and self.s.ai.jev_enabled and self.s.ai.manage.enabled:
             actions += await self._jev_review(symbol, review, bar, spec, tick, spread, now_utc)
         return actions
@@ -145,9 +173,33 @@ class LiveManager:
                                      data={"ticket": p.ticket, "symbol": symbol, "reason": reason})
         return f"close {p.ticket} {reason} ok={res.ok}"
 
-    async def _move_sl(self, p, symbol: str, spec: SymbolSpec, sl: float, tp: float, reason: str, now_utc: datetime,
+    async def _modify(self, ticket: int, symbol: str, spec: SymbolSpec, sl: float | None, tp: float | None = None):
+        """Change the stop and / or target of one position, as it is right now. ``sl`` is dropped when the position
+        already has the same or a tighter stop; ``tp`` None keeps the current target (0 removes it). Returns the order
+        result, or None when there was nothing to change or the position is gone."""
+        async with self._sl_lock:
+            cur = next((q for q in await self.ex.our_positions() if q.ticket == ticket), None)
+            if cur is None:
+                return None
+            sign = 1 if cur.type == mt5.POSITION_TYPE_BUY else -1
+            if sl is not None and cur.sl and (round(sl, spec.digits) - cur.sl) * sign <= 0:
+                sl = None
+            if tp is not None and abs(tp - cur.tp) < spec.point / 2:
+                tp = None
+            if sl is None and tp is None:
+                return None
+            return await self.ex.modify_sl(ticket, symbol, cur.sl if sl is None else sl, cur.tp if tp is None else tp,
+                                           spec)
+
+    @staticmethod
+    def _can_split(p, spec: SymbolSpec, fraction: float = 0.5) -> bool:
+        return partial_volume(p.volume, fraction, spec.volume_step, spec.volume_min) > 0
+
+    async def _move_sl(self, p, symbol: str, spec: SymbolSpec, sl: float, reason: str, now_utc: datetime,
                        why: str = "") -> str:
-        res = await self.ex.modify_sl(p.ticket, symbol, sl, tp, spec)
+        res = await self._modify(p.ticket, symbol, spec, sl)
+        if res is None:
+            return f"modify {p.ticket} skipped: stop already as tight, or trade closed"
         if res.ok:
             self._add_sl_history(p.ticket, {"at": now_utc.isoformat(), "sl": sl, "reason": reason})
             await self.notifier.send(f"{symbol} #{p.ticket}: SL moved to {sl:.5g} ({reason})" + (f". {why}" if why
@@ -164,34 +216,151 @@ class LiveManager:
         if part <= 0:  # too small to split: make it risk-free instead
             if be_sl is None:
                 return f"partial {p.ticket} skipped (volume {p.volume} too small)"
-            return await self._move_sl(p, symbol, spec, be_sl, p.tp, "breakeven", now_utc,
+            return await self._move_sl(p, symbol, spec, be_sl, "breakeven", now_utc,
                                        f"{p.volume} lots is too small to book half, stop to breakeven instead")
         res = await self.ex.close_position(p.ticket, symbol, direction, part, spec, reason)
         if not res.ok:
             await self.notifier.send(f"Could not book half of {symbol} #{p.ticket}: {res.message}", "error",
                                      data={"ticket": p.ticket, "symbol": symbol})
             return f"partial {p.ticket} ok=False"
-        sl = be_sl if be_sl is not None else p.sl
-        tp = 0.0 if self.s.trade_management.partial.remove_tp else p.tp
-        mod = await self.ex.modify_sl(p.ticket, symbol, sl, tp, spec)
+        mod = await self._modify(p.ticket, symbol, spec, be_sl,
+                                 0.0 if self.s.trade_management.partial.remove_tp else None)
+        cur = next((q for q in await self.ex.our_positions() if q.ticket == p.ticket), p)
+        sl, tp = cur.sl, cur.tp
+        mod_ok = mod is None or mod.ok  # None: the stop and target were already right
         self._add_sl_history(p.ticket, {"at": now_utc.isoformat(), "sl": sl, "reason": "breakeven",
                                         "partial_lots": part, "partial_price": res.price, "by": reason,
-                                        "modify_ok": mod.ok})
+                                        "modify_ok": mod_ok})
         rest = round(p.volume - part, 8)
         await self.notifier.send(
             f"BOOKED {symbol} #{p.ticket}: closed {part} of {p.volume} lots @ {res.price} ({why or reason}). "
             f"Rest {rest} lots: stop {sl:.5g} (breakeven), "
             + ("no fixed target, trailing stop rides the move." if tp == 0 else f"target {tp:.5g}.")
-            + ("" if mod.ok else f" Stop/target change FAILED: {mod.message}"),
+            + ("" if mod_ok else f" Stop/target change FAILED: {mod.message}"),
             kind="trade_modified", data={"ticket": p.ticket, "symbol": symbol, "partial_lots": part,
                                          "price": res.price, "sl": sl, "reason": reason})
-        return f"partial {p.ticket} {part} lots ok=True modify ok={mod.ok}"
+        return f"partial {p.ticket} {part} lots ok=True modify ok={mod_ok}"
 
     def _add_sl_history(self, ticket: int, entry: dict) -> None:
         with self.db.session() as s:
             t = s.scalar(select(Trade).where(Trade.ticket == ticket))
             if t:
                 t.sl_history = [*(t.sl_history or []), entry]
+
+    # Live trailing stop ----------------------------------------------------------------
+    async def trail_live(self, symbol: str, now_utc: datetime | None = None) -> list[str]:
+        """``trade_management.live_trail``, run every few seconds: from ``start_profit`` on, the stop follows the live
+        price and the target of a bot trade moves out to ``target_r`` (a target set by hand stays). Telegram hears when
+        it starts; the later steps go to the dashboard and the log only."""
+        cfg = self.s.trade_management.live_trail
+        now_utc = now_utc or datetime.now(UTC)
+        positions = [p for p in await self.ex.our_positions() if p.symbol == symbol] if cfg.enabled else []
+        if not positions:
+            return []
+        tick = await self.ex.gw.call("symbol_info_tick", symbol)
+        if tick is None or not tick.bid or not tick.ask:
+            return []
+        out = []
+        for p in positions:
+            buy = p.type == mt5.POSITION_TYPE_BUY
+            price = tick.bid if buy else tick.ask
+            if (price - p.price_open) * (1 if buy else -1) < cfg.start_profit - 1e-9 or \
+                    now_utc < self._trail_wait.get(p.ticket, now_utc):
+                continue
+            with self.db.session() as s:
+                t = s.scalar(select(Trade).where(Trade.ticket == p.ticket))
+                first_sl, by_hand = (t.sl, t.source == "manual") if t else (p.sl, False)
+                running = bool(t and any(h.get("by") == "live_trail" for h in (t.sl_history or [])))
+            pos = Position(symbol, "buy" if buy else "sell", p.price_open, p.sl, p.tp, p.volume, now_utc, 0.0,
+                           initial_sl=first_sl)
+            d = on_live_price(pos, price, cfg, move_target=not by_hand)
+            if d.new_sl is None and d.new_tp is None:
+                continue
+            spec: SymbolSpec = await self.spec_lookup(symbol)
+            res = await self._modify(p.ticket, symbol, spec, d.new_sl, d.new_tp)
+            if res is None:
+                continue
+            if not res.ok:
+                self._trail_wait[p.ticket] = now_utc + TRAIL_RETRY
+                log.warning("live_trail_refused", ticket=p.ticket, sl=d.new_sl, tp=d.new_tp, message=res.message)
+                if p.ticket not in self._trail_failed:
+                    self._trail_failed.add(p.ticket)
+                    await self.notifier.send(f"Could not trail the stop of {symbol} #{p.ticket}: {res.message}. Trying "
+                                             "again; the old stop stays in place.", "error",
+                                             data={"ticket": p.ticket, "symbol": symbol})
+                out.append(f"trail {p.ticket} ok=False")
+                continue
+            self._trail_failed.discard(p.ticket)
+            sl, tp = d.new_sl if d.new_sl is not None else p.sl, d.new_tp if d.new_tp is not None else p.tp
+            self._add_sl_history(p.ticket, {"at": now_utc.isoformat(), "sl": sl, "tp": tp, "reason": "trailing",
+                                            "by": "live_trail", "price": price})
+            gain, locked = ((x - p.price_open) * pos.sign for x in (price, sl))
+            text = f"{symbol} #{p.ticket}: " + ("SL moved" if running else "TRAILING STOP ON, SL moved") + \
+                f" to {sl:.2f} (profit {gain:+.2f}, locked {locked:+.2f})" + \
+                (f", target moved out to {tp:.2f} ({cfg.target_r:g}R)" if d.new_tp is not None else "")
+            data = {"ticket": p.ticket, "symbol": symbol, "sl": sl, "tp": tp, "reason": "trailing"}
+            await self.notifier.send(text, kind="trade_modified", data=no_telegram(data) if running else data)
+            out.append(f"trail {p.ticket} sl={sl:.2f} ok=True")
+        return out
+
+    # Consolidation ---------------------------------------------------------------------
+    def _booked_at(self, symbol: str) -> pd.Timestamp | None:
+        with self.db.session() as s:
+            row = s.get(StateKV, f"consolidation_booked:{symbol}")
+            return pd.Timestamp(row.value["bar"]) if row else None
+
+    def _set_booked_at(self, symbol: str, bar: pd.Timestamp) -> None:
+        key, value = f"consolidation_booked:{symbol}", {"bar": bar.isoformat()}
+        with self.db.session() as s:
+            row = s.get(StateKV, key)
+            if row is None:
+                s.add(StateKV(key=key, value=value))
+            else:
+                row.value = value
+
+    async def book_consolidation(self, symbol: str, df: pd.DataFrame, spec: SymbolSpec,
+                                 now_utc: datetime) -> dict[int, str]:
+        """``trade_management.consolidation``, at a main bar close: when price went flat, book part of the profit (see
+        ``plan_consolidation``), once per flat stretch. ``df``: closed entry bars with indicators. Returns the action
+        per ticket. The bar of the last booking is kept in the database, so a restart does not book twice."""
+        cfg = self.s.trade_management.consolidation
+        if not cfg.enabled or len(df) <= cfg.bars:
+            return {}
+        flags = consolidation_flags(df, cfg)
+        if not consolidation_due(flags, cfg, self._booked_at(symbol)):
+            return {}
+        tick = await self.ex.gw.call("symbol_info_tick", symbol)
+        if tick is None:
+            return {}
+        began = server_to_utc(df.index[-cfg.bars].to_pydatetime())
+        fraction = self.s.trade_management.partial.fraction
+        open_now, holdings = {}, []
+        for p in [p for p in await self.ex.our_positions() if p.symbol == symbol]:
+            buy = p.type == mt5.POSITION_TYPE_BUY
+            with self.db.session() as s:
+                t = s.scalar(select(Trade).where(Trade.ticket == p.ticket))
+                opened = _aware(t.opened_at) if t else server_to_utc(datetime.fromtimestamp(p.time, UTC))
+                booked = bool(t and p.volume < (t.volume or 0) - 1e-9)
+            profit = (tick.bid - p.price_open) if buy else (p.price_open - tick.ask)
+            open_now[p.ticket] = (p, "buy" if buy else "sell")
+            holdings.append(Holding(p.ticket, profit, self._can_split(p, spec, fraction), booked, opened <= began))
+        width = float(df["high"].iloc[-cfg.bars:].max() - df["low"].iloc[-cfg.bars:].min())
+        why = f"price is flat: {width:.2f} range over the last {cfg.bars} bars"
+        out = {}
+        for ticket, action in plan_consolidation(holdings, cfg).items():
+            p, direction = open_now[ticket]
+            sign = 1 if direction == "buy" else -1
+            be = p.price_open + sign * (tick.ask - tick.bid + 2 * spec.point)
+            if action == "close":
+                out[ticket] = await self._close(p, symbol, direction, spec, "consolidation", f"Profit booked, {why}.")
+            elif action == "split":
+                out[ticket] = await self._book_partial(p, symbol, direction, spec, fraction, be, "consolidation",
+                                                       now_utc, why)
+            elif not p.sl or (be - p.sl) * sign > 0:
+                out[ticket] = await self._move_sl(p, symbol, spec, be, "breakeven", now_utc, why)
+        if any("ok=True" in a for a in out.values()):
+            self._set_booked_at(symbol, df.index[-1])
+        return out
 
     # Jev review ------------------------------------------------------------------------
     async def _jev_review(self, symbol: str, review: dict[int, tuple], bar: Bar, spec: SymbolSpec, tick, spread,
@@ -215,6 +384,9 @@ class LiveManager:
                        f"atr_{self.s.timeframes.entry}": round(bar.atr, 2),
                        "management_rules": {"book_half_at_R": tm.partial.at_r if tm.partial.enabled else None,
                                             "trailing_stop_atr": tm.trailing.atr_mult if tm.trailing.enabled else None,
+                                            "live_trailing_stop": f"from +{tm.live_trail.start_profit:g} in price, "
+                                            f"{tm.live_trail.gap_start:g} narrowing to {tm.live_trail.gap_end:g} "
+                                            "behind" if tm.live_trail.enabled else None,
                                             "time_exit_hours": tm.max_trade_duration_hours},
                        "positions": rows}
         if self.context is not None:
@@ -260,7 +432,7 @@ class LiveManager:
             return f"tighten {p.ticket} skipped: stop already tighter"
         if (price - new_sl) * pos.sign <= min_gap:
             return f"tighten {p.ticket} skipped: too close to price"
-        return await self._move_sl(p, symbol, spec, new_sl, p.tp, "jev_tighten", now_utc, why)
+        return await self._move_sl(p, symbol, spec, new_sl, "jev_tighten", now_utc, why)
 
     def _log_review(self, state: dict, res, error: str | None = None) -> None:
         with self.db.session() as s:
@@ -308,7 +480,9 @@ class LiveManager:
             in_profit = (price - p.price_open) > 0 if buy else (p.price_open - price) > 0
             improves = (p.price_open > p.sl) if buy else (p.sl == 0 or p.price_open < p.sl)
             if in_profit and improves:
-                res = await self.ex.modify_sl(p.ticket, symbol, p.price_open, p.tp, spec)
+                res = await self._modify(p.ticket, symbol, spec, p.price_open)
+                if res is None:  # the live trailing stop got there first, or the trade just closed
+                    continue
                 if res.ok:
                     self._add_sl_history(p.ticket, {"at": datetime.now(UTC).isoformat(), "sl": p.price_open,
                                                     "reason": "breakeven", "by": reason})

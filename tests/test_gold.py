@@ -197,7 +197,7 @@ def test_gold_config_values_and_hard_limits():
     assert (h.max_daily_loss_pct_max, h.max_trades_per_day_max) == (None, None)
     tm = s.trade_management
     assert tm.partial.enabled and (tm.partial.at_r, tm.partial.fraction) == (1.5, 0.5) and tm.partial.remove_tp
-    assert tm.trailing.enabled and tm.trailing.atr_mult == 2.5 and tm.add_ons.enabled
+    assert tm.live_trail.enabled and not tm.trailing.enabled and tm.add_ons.enabled  # 29 Dec 2026: live trailing
     assert s.ai.jev_enabled and s.ai.manage.enabled and s.ai.memory.enabled and s.news.protect_open_trades.enabled
     assert {"PPI", "Unemployment", "Retail Sales"} <= set(s.news.always_avoid)
     assert (r.max_spread_atr, r.max_spread_price, r.min_free_margin_pct) == (0.10, 0.60, 50)
@@ -461,6 +461,12 @@ async def test_gold_pipeline_real_signal_with_gold_snapshot(genv):
     assert any(m.startswith("OPENED XAUUSD BUY") for _, m in notifier.messages)
 
 
+def _equity_with_open_profit(gw, balance=100_000.0):
+    """Equity as MT5 reports it: the balance plus the open profit of every (buy) position."""
+    bid = gw.ticks["XAUUSD"][0]
+    gw.equity = balance + sum((bid - x.price_open) * 100 * x.volume for x in gw.positions)
+
+
 async def test_gold_pipeline_several_positions_spacing_direction_and_cap(genv):
     gw, db, _ = genv
     p, _ = gold_pipeline(genv, "auto")
@@ -472,15 +478,18 @@ async def test_gold_pipeline_several_positions_spacing_direction_and_cap(genv):
     assert out.status == "skipped" and "same_direction_only" in out.reason
     for step in (1, 2):  # move price 1.5 ATR per step: two more full-size buys
         gw.ticks["XAUUSD"] = (bid + 12 * step, ask + 12 * step)
+        _equity_with_open_profit(gw)
         out = await p.test_signal("XAUUSD", "buy", GOLD_NOW, skip_ai=True)
         assert out.status == "opened", out.reason
     # Lots round down, so 3 trades use about 2.87%: the 4th only gets the small rest of the 3% cap.
     gw.ticks["XAUUSD"] = (bid + 36, ask + 36)
+    _equity_with_open_profit(gw)
     out = await p.test_signal("XAUUSD", "buy", GOLD_NOW, skip_ai=True)
     assert out.status == "opened", out.reason
     with db.session() as s:
         assert s.query(Trade).order_by(Trade.id.desc()).first().initial_risk < 150
     gw.ticks["XAUUSD"] = (bid + 48, ask + 48)
+    _equity_with_open_profit(gw)
     out = await p.test_signal("XAUUSD", "buy", GOLD_NOW, skip_ai=True)
     assert out.status == "skipped" and "open-risk budget" in out.reason
     assert len(gw.positions) == 4 and len({x.ticket for x in gw.positions}) == 4

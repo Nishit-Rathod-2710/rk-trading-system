@@ -142,6 +142,12 @@ risk:                      # 5,000 USD demo account. Client precaution rules of 
   max_lots: 0.01                        # 24 Dec 2026, Nishit: every gold trade is 0.01 lot (was the client's 0.5 cap,
                                         # which stays the hard limit), add-ons included. Not manual trades:
   manual_max_lots: 0.5                  # 24 Dec 2026, Nishit: no 0.01 cap on trades placed by hand (client limit 0.5)
+  # 29 Dec 2026, Nishit: once a trade is open and in profit, add to it with the trend, up to 4 trades and 0.10 lot
+  # together. Bot trades only: trades placed by hand are not counted and keep their own 0.5 lot limit. The day loss
+  # limit above also covers the open trades' stops, so a new trade only opens with the loss room that is left.
+  max_bot_positions: 4
+  max_total_bot_lots: 0.10
+  scale_in_only_in_profit: true         # every open bot trade must be in profit first
   loss_streak_cooldown: {losses: 3, minutes: 120}
   session:                 # broker server time (MetaQuotes-Demo is UTC+2); measured in G0
     daily_break_start: "22:55"   # market closed 23:00 to 01:00 server; spreads abnormal until 01:15
@@ -157,7 +163,17 @@ trade_management:              # 18 Nov meeting: book profit, then ride the move
   lock_profit: {enabled: true, at_r: 1.0, lock_r: 0.2}
   breakeven_at_r: 1.5          # stop to breakeven at +1.5R (only if the lock above is off)
   partial: {enabled: true, at_r: 1.5, fraction: 0.5, remove_tp: true}  # book half at +1.5R, rest has no target
-  trailing: {enabled: true, atr_mult: 2.5}   # after breakeven: stop trails 2.5 x M15 ATR behind price
+  trailing: {enabled: false, atr_mult: 2.5}   # off since 29 Dec 2026: live_trail below took over (was 2.5 x ATR)
+  # 30 Dec 2026, Nishit: at +20 USD (gold price move) the stop starts to follow the live price, checked every 2 s:
+  # 15 USD behind at first (5 USD locked), narrowing to 10 USD at +40 USD and beyond. It never moves back. When it
+  # starts, a bot trade's 1.5R target moves out to 2.5R. All in USD per ounce. A trade whose 1.5R target is closer than
+  # 20 USD closes there first. Was 8 to 5 USD from +10 (29 Dec): backtest net 243 USD, this one 565 USD.
+  live_trail: {enabled: true, start_profit: 20, gap_start: 15, gap_end: 10, gap_end_profit: 40, min_step: 0.5,
+               target_r: 2.5, check_seconds: 2}
+  # 29 Dec 2026, Nishit: price goes flat (6 M15 bars = 1.5 h inside 1.5 ATR, about 11 USD, the calmest 14% of active
+  # hours May to Dec 2026): book part of the profit, once per flat stretch. Half of the 0.01 lot trades close, the most
+  # profitable first; larger trades are split in half; a single 0.01 lot trade gets its stop at breakeven or better.
+  consolidation: {enabled: true, bars: 6, max_range_atr: 1.5, min_profit: 2}
   add_ons: {enabled: true, sl_atr: 2.0, tp_r: 1.5}  # 16 Dec 2026: 1.5R (was 2.5R). Same-direction add-on once all open trades are safe; Jev decides
   max_trade_duration_hours: 12
   exit_on_supertrend_flip: false

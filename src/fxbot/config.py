@@ -243,6 +243,11 @@ class RiskCfg(BaseModel):
     min_lot_budget_multiple: float = Field(1.0, ge=1.0)  # min lot allowed if it risks up to this x the budget
     max_lots: float | None = Field(None, gt=0)  # absolute lot ceiling per trade (client: 0.5 on gold); None = off
     manual_max_lots: float | None = Field(None, gt=0)  # the same for manual trades; None = max_lots
+    # Scale-in (29 Dec 2026), bot trades only, manual trades are not counted: at most this many bot trades open at once,
+    # at most this many lots in total, and a further bot trade only while every open bot trade is in profit.
+    max_bot_positions: int | None = Field(None, ge=1)
+    max_total_bot_lots: float | None = Field(None, gt=0)
+    scale_in_only_in_profit: bool = False
     loss_streak_cooldown: CooldownCfg = CooldownCfg()
     # Client rules (2 Dec 2026): this many losing trades in a row on one server day = no more entries that day;
     # this many losing trades in one week (Mon to Fri, server time) = no entries until next week (review). None = off
@@ -276,6 +281,41 @@ class LockProfitCfg(BaseModel):
     lock_r: float = Field(0.2, ge=0)
 
 
+class LiveTrailCfg(BaseModel):
+    """Trailing stop in price units (USD for gold), checked every ``check_seconds`` on the live price (29 Dec 2026).
+
+    Starts once the trade is ``start_profit`` in profit. The stop then follows ``gap_start`` behind price, and the gap
+    narrows in a straight line to ``gap_end`` at ``gap_end_profit``. The stop never moves back. When it starts, the
+    target of a bot trade moves out to ``target_r`` (None = leave the target alone)."""
+    enabled: bool = False
+    start_profit: float = Field(10.0, gt=0)
+    gap_start: float = Field(8.0, gt=0)
+    gap_end: float = Field(5.0, gt=0)
+    gap_end_profit: float = Field(20.0, gt=0)
+    min_step: float = Field(0.5, ge=0)  # move the stop only when it improves by at least this much
+    target_r: float | None = Field(2.5, gt=0)
+    check_seconds: float = Field(2.0, ge=1)
+
+    @model_validator(mode="after")
+    def _gaps(self):
+        if self.gap_start > self.start_profit:
+            raise ValueError("live_trail.gap_start may not be above start_profit (the first stop would be a loss)")
+        if self.gap_end > self.gap_start:
+            raise ValueError("live_trail.gap_end may not be above gap_start (the gap narrows as profit grows)")
+        if self.gap_end_profit <= self.start_profit:
+            raise ValueError("live_trail.gap_end_profit must be above start_profit")
+        return self
+
+
+class ConsolidationCfg(BaseModel):
+    """Book part of the profit when price goes flat (29 Dec 2026): the last ``bars`` entry bars together stayed inside
+    ``max_range_atr`` x the ATR measured just before them. See ``trading.management.plan_consolidation``."""
+    enabled: bool = False
+    bars: int = Field(6, ge=2, le=100)
+    max_range_atr: float = Field(1.5, gt=0)
+    min_profit: float = Field(2.0, ge=0)  # only trades at least this far in profit (price units) are touched
+
+
 class AddOnCfg(BaseModel):
     """Same-direction add-on trades in a strong trend (AFS, 18 Nov meeting). Only when every open trade on the
     symbol is already safe (stop at breakeven or better), and only if Jev takes it at the entry gate."""
@@ -290,6 +330,8 @@ class TradeMgmtCfg(BaseModel):
     trailing: TrailingCfg = TrailingCfg()
     partial: PartialCfg = PartialCfg()
     add_ons: AddOnCfg = AddOnCfg()
+    live_trail: LiveTrailCfg = LiveTrailCfg()
+    consolidation: ConsolidationCfg = ConsolidationCfg()
     max_trade_duration_hours: float = 24
     exit_on_supertrend_flip: bool = True
 
@@ -447,6 +489,7 @@ class HardLimits(BaseModel):
     min_free_margin_pct_min: float
     min_reward_risk_min: float
     max_lots_max: float | None = None  # absolute lot ceiling; checked when set
+    max_total_bot_lots_max: float | None = None  # all open bot trades together; checked when set, and then not "off"
     max_losses_in_row_per_day_max: int | None = None  # client loss rules: checked when set, and then not "off"
     max_losses_per_week_max: int | None = None
     daily_min_risk_pct_max: float | None = None  # ceiling for strategy.daily_min.risk_pct, checked when set
@@ -529,6 +572,9 @@ def check_hard_limits(s: Settings, h: HardLimits) -> None:
         checks.append((r.max_lots is not None and r.max_lots <= h.max_lots_max, "max_lots", h.max_lots_max))
         if r.manual_max_lots is not None:
             checks.append((r.manual_max_lots <= h.max_lots_max, "manual_max_lots", h.max_lots_max))
+    if h.max_total_bot_lots_max is not None:
+        checks.append((r.max_total_bot_lots is not None and r.max_total_bot_lots <= h.max_total_bot_lots_max,
+                       "max_total_bot_lots", h.max_total_bot_lots_max))
     if h.max_losses_in_row_per_day_max is not None:  # switching the rule off counts as above the ceiling
         checks.append((r.max_losses_in_row_per_day is not None and
                        r.max_losses_in_row_per_day <= h.max_losses_in_row_per_day_max, "max_losses_in_row_per_day",

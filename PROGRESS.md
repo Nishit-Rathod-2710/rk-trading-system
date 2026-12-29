@@ -53,6 +53,36 @@ Session 12 below. Tests: **239 passed**, ruff clean.
 
 ---
 
+## 2026-12-30: Session 27 (wider trailing gap)
+
+Nishit: widen the trailing gap. `trade_management.live_trail` now starts at +20 USD, 15 USD behind (5 USD locked), and
+narrows to 10 USD at +40 USD (was 8 to 5 USD from +10). Same backtest as Session 26: net 565 USD instead of 243, PF 1.19
+instead of 1.08; the rules before Session 26 made 1,197 USD. The best of only four gaps tried on one period.
+
+## 2026-12-29: Session 26 (scale-in, live trailing stop, booking in consolidation)
+
+Nishit: add trades up to 3 or 4 while in profit (0.10 lot in total, inside the day loss limit), a trailing stop from a 10
+USD price move, and part booking when price goes flat. His choices: the gap tightens with profit, the target goes from
+1.5R to 2.5R once trailing is on, half of the trades close in consolidation, the 0.10 lot total is for bot trades only.
+Branch `feature/scale-in-live-trailing-consolidation`.
+
+- **Scale-in** (`risk.max_bot_positions: 4`, `max_total_bot_lots: 0.10` with a hard limit, `scale_in_only_in_profit`): a
+  further bot trade only while every open bot trade is in profit. Manual trades are neither counted nor held back. The
+  entry spacing (1 ATR) and same-direction rules stay, and add-on trades still wait until every open stop is safe.
+- **Day loss limit, two gaps closed**: open profit could hide a loss already booked today, and the 2x budget exception for
+  the 0.01 lot could pass the room left for the day. Both now count (`daily_loss_room_pct`, `size_from_loss_per_lot`).
+- **Live trailing stop** (`trade_management.live_trail`, orchestrator loop `trail`, every 2 s): from +10 USD, 8 USD behind,
+  narrowing to 5 USD at +20 USD. Replaces the 2.5 ATR trailing stop, off inside the daily break. Telegram hears only the
+  start. All stop changes go through `LiveManager._modify`, so a slow Jev review cannot loosen a stop moved meanwhile.
+- **Consolidation** (`trade_management.consolidation`): 6 M15 bars inside 1.5 ATR (the calmest 14% of active hours). Half of
+  the 0.01 lot trades close, most profitable first; larger trades are split; a single 0.01 lot trade goes to breakeven.
+  Once per flat stretch. Exit reason `consolidation`.
+- Nine new values can be changed on the dashboard and with /set.
+- **Backtest: less profit than before** (`scripts/scale_in_trail_backtest.py`, May to Dec 2026, M5 clock, 0.01 lot, no Jev,
+  news or add-ons): net 1,197 to 243 USD, PF 1.36 to 1.08, win rate 50% to 61%, average win 22 to 11 USD, average loss
+  about 16 USD both times. Alone: scale-in 1,228, trailing 474, consolidation 694 USD. Wider gaps on the same data: 12
+  to 8 USD from +15: 348; 15 to 10 USD from +20: 565 USD.
+
 ## 2026-12-24: Session 25 (Pending orders card on the Overview page)
 
 Nishit: a Pending orders card on the Overview tab in place of the Pending approvals card.

@@ -40,7 +40,7 @@ def test_real_config_matches_the_client_rules():
     assert r.risk_per_trade_pct == 2.0 and s.ai.max_risk_pct == 2.5 and st.crossover.risk_pct is None
     assert r.max_losses_in_row_per_day == 3  # point 3 (raised from 2 on 11 Dec 2026)
     assert tm.lock_profit.enabled and (tm.lock_profit.at_r, tm.lock_profit.lock_r) == (1.0, 0.2)  # point 4
-    assert tm.trailing.enabled
+    assert tm.live_trail.enabled  # 29 Dec 2026: the live trailing stop replaced the 2.5 ATR one
     assert r.max_losses_per_week == 8  # point 7 (raised from 5 on 11 Dec 2026)
     # The loss-stop rules are still hard ceilings; the other ceilings were removed on 11 Dec 2026.
     assert (h.max_losses_in_row_per_day_max, h.max_losses_per_week_max) == (3, 8)

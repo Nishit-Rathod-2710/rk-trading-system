@@ -31,6 +31,7 @@ from fxbot.news.calendar import BlackoutCalendar, symbol_currencies
 from fxbot.risk.limits import (
     AccountState,
     OpenPosition,
+    bot_lots_left,
     check_account,
     check_new_trade,
     remaining_risk_pct,
@@ -41,7 +42,20 @@ from fxbot.risk.verification import verify
 from fxbot.strategy.rules import evaluate
 from fxbot.strategy.signal import CandidateSignal, RuleResult
 from fxbot.timeutil import server_to_utc
-from fxbot.trading.management import Bar, Position, apply_decision_sl, intrabar_exit, on_bar_close, partial_volume
+from fxbot.trading.management import (
+    Bar,
+    Decision,
+    Holding,
+    Position,
+    apply_decision_sl,
+    consolidation_due,
+    consolidation_flags,
+    intrabar_exit,
+    on_bar_close,
+    on_live_price,
+    partial_volume,
+    plan_consolidation,
+)
 
 Gate = Callable[[CandidateSignal, dict], str]  # returns "full" | "half" | "skip"
 # Alternative rule set: same signature as rules.evaluate(symbol, trend_df, entry_df, cfg, entry_tf)
@@ -169,6 +183,10 @@ class Backtester:
                 prefilter[sym] = self._prefilter(d)
             atr_med[sym] = e["atr"].rolling(100, min_periods=20).median().to_numpy()
 
+        cons = s.trade_management.consolidation
+        flat = {sym: consolidation_flags(d.entry, cons) for sym, d in self.data.items()} if cons.enabled else {}
+        booked_at: dict[str, pd.Timestamp] = {}  # symbol -> bar of the last consolidation booking
+
         balance = bt.initial_balance
         peak = balance
         positions: dict[str, list[Position]] = {sym: [] for sym in syms}
@@ -246,6 +264,33 @@ class Backtester:
                 p.tp = math.inf * p.sign  # no fixed target: the rest runs on the trailing stop
             return True
 
+        def book_flat(sym: str, bar: Bar, i: int, t: pd.Timestamp, spread_p: float, slip: float) -> None:
+            """Consolidation: book part of the profit, as ``LiveManager.book_consolidation`` does."""
+            cfg, spec = s.trade_management.consolidation, self.data[sym].spec
+            if i < cfg.bars or not consolidation_due(flat[sym].iloc[max(0, i - 500): i + 1], cfg, booked_at.get(sym)):
+                return
+            began = self.data[sym].entry.index[i - cfg.bars + 1]
+            lst = list(positions[sym])
+            px = [bar.close if p.direction == "buy" else bar.close + spread_p for p in lst]
+            plan = plan_consolidation([Holding(k, (px[k] - p.entry) * p.sign, partial_volume(
+                p.volume, s.trade_management.partial.fraction, spec.volume_step, spec.volume_min) > 0, p.partial_done,
+                pd.Timestamp(p.open_time) <= began) for k, p in enumerate(lst)], cfg)
+            now = (t + tf_delta).to_pydatetime()
+            for k, action in plan.items():
+                p = lst[k]
+                decisions[f"consolidation: {action}"] += 1
+                if action == "close":
+                    close_position(sym, p, px[k], t + tf_delta, "consolidation")
+                    continue
+                split = action == "split" and book_partial(sym, p, s.trade_management.partial.fraction,
+                                                           px[k] - p.sign * slip)
+                be = p.entry + p.sign * (spread_p + slip)
+                better = (be - p.sl) * p.sign > 0
+                apply_decision_sl(p, Decision(new_sl=be if better else None, sl_reason="breakeven" if better else None,
+                                              partial_fraction=0.5 if split else None), now)
+            if plan:
+                booked_at[sym] = t
+
         def floating() -> float:
             tot = 0.0
             for sym, lst in positions.items():
@@ -262,7 +307,10 @@ class Backtester:
                     loss = -money(sym, p, p.sl)
                     pct = max(0.0, loss) / equity * 100 if equity > 0 else 0.0
                     out.append(OpenPosition(sym, p.direction, base, quote, pct, p.entry,
-                                            pd.Timestamp(p.open_time).to_pydatetime()))
+                                            pd.Timestamp(p.open_time).to_pydatetime(), volume=p.volume,
+                                            in_profit=money(sym, p, last_close.get(sym, p.entry)) > 0,
+                                            drop_pct=max(0.0, money(sym, p, last_close.get(sym, p.entry)) + loss)
+                                            / equity * 100 if equity > 0 else 0.0))
             return out
 
         def charge_swap(old_day, new_day) -> None:
@@ -323,11 +371,12 @@ class Backtester:
                         dist = abs(fill - sig.sl)
                         acct_now = AccountState(eq_at_signal, day_start_equity, peak, bt.initial_balance, trades_today,
                                                 open_list(eq_at_signal))
+                        caps = [c for c in (risk_cfg.max_lots, bot_lots_left(acct_now, risk_cfg)) if c is not None]
                         size = position_size(eq_at_signal, risk_cfg.risk_per_trade_pct, dist, spec,
                                              tick_value_at(spec, fill), factor,
                                              max_risk_pct=remaining_risk_pct(acct_now, risk_cfg),
                                              max_lots=lot_ceiling(eq_at_signal, risk_cfg.max_lots_per_1000_equity,
-                                                                   risk_cfg.max_lots))
+                                                                  min(caps) if caps else None))
                         if size.lots <= 0:
                             decisions["skipped: size 0 at fill"] += 1
                         else:
@@ -348,6 +397,8 @@ class Backtester:
                         close_position(sym, p, ex.price, t + tf_delta, ex.reason)
                     else:
                         now = (t + tf_delta).to_pydatetime()
+                        p.can_split = partial_volume(p.volume, s.trade_management.partial.fraction, spec.volume_step,
+                                                     spec.volume_min) > 0
                         dcs = on_bar_close(p, bar, now, s.trade_management, be_buffer=spread_p + slip)
                         if dcs.close_reason:
                             px = bar.close if p.direction == "buy" else bar.close + spread_p
@@ -358,6 +409,11 @@ class Backtester:
                                 if book_partial(sym, p, dcs.partial_fraction, px - p.sign * slip):
                                     decisions["partial close"] += 1
                             apply_decision_sl(p, dcs, now)
+                            # Live trailing stop: live it follows every tick, here the bar close (so a bit later).
+                            px = bar.close if p.direction == "buy" else bar.close + spread_p
+                            apply_decision_sl(p, on_live_price(p, px, s.trade_management.live_trail), now)
+                if positions[sym] and sym in flat:
+                    book_flat(sym, bar, i, t, spread_p, slip)
                 last_close[sym] = bar.close
 
                 # 4. new signal at this bar's close

@@ -54,6 +54,9 @@ def _load_settings_for_tests(*args, **kwargs):
     h.max_open_positions_max = h.max_positions_per_symbol_max = 6
     h.max_spread_atr_max = 0.5
     r.max_open_positions = r.max_positions_per_symbol = 5
+    # 29 Dec 2026: scale-in limits, live trailing stop and consolidation booking are tested in test_scale_in_trail.py.
+    r.max_bot_positions = r.max_total_bot_lots = h.max_total_bot_lots_max = None
+    r.scale_in_only_in_profit = tm.live_trail.enabled = tm.consolidation.enabled = False
     return s, h
 
 

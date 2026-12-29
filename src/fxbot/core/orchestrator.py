@@ -168,6 +168,7 @@ class Orchestrator:
             self._every(2, self.refresh_snapshot, "snapshot"),
             self._every(3, self.write_panel, "panel"),
             self._every(2, self.check_jumps, "jump"),
+            self._every(self.s.trade_management.live_trail.check_seconds, self.trail_stops, "trail"),
             self._every(30, self.check_health, "health"),
             # News was refreshed in start(), so these wait one interval before their first run.
             self._every(max(self.s.news.refresh_minutes, 30) * 60, self.news.refresh_calendar, "calendar", True),
@@ -477,6 +478,14 @@ class Orchestrator:
             event = self.jumps.feed(sym, now, float(tick.bid), self.atr.get(sym, 0.0), quiet=quiet)
             if event is not None:
                 await self.on_jump(event)
+
+    async def trail_stops(self) -> None:
+        """Live trailing stop (``trade_management.live_trail``). Not inside the daily break: gold's reopen quotes spike
+        as artefacts there, and a stop pulled up to a false price would close the trade."""
+        if in_daily_break(utc_to_server(datetime.now(UTC)), self.s.risk.session):
+            return
+        for sym in self.s.symbols:
+            await self.manager.trail_live(sym)
 
     async def on_jump(self, ev: JumpEvent) -> None:
         action = self.s.failsafe.on_jump

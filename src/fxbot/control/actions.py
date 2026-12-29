@@ -362,7 +362,7 @@ class ControlService:
         plan = manual_levels(bars, direction, price, s)
         if plan is None:
             return _fail("Could not compute SL/TP (ATR not ready).", "blocked")
-        lim = self.pipeline.check_limits(acct, symbol, direction, price, plan.atr)
+        lim = self.pipeline.check_limits(acct, symbol, direction, price, plan.atr, manual=True)
         if not lim.ok:
             return _fail(f"Blocked by risk limits: {lim.reason}", "blocked")
         bad_spread = spread_failure(tick.ask - tick.bid, plan.atr, s.risk, spec.point)
