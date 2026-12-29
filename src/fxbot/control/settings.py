@@ -28,6 +28,8 @@ SETTABLE: dict[str, type] = {
     "risk.min_reward_risk": float,
     "risk.max_spread_atr": float,
     "risk.max_lots": float,
+    "risk.max_bot_positions": int,
+    "risk.max_total_bot_lots": float,
     "strategy.min_rule_score": float,
     "ai.max_risk_pct": float,
     "ai.on_outage": str,
@@ -39,6 +41,13 @@ SETTABLE: dict[str, type] = {
     "news.sentiment.moderate": float,
     "trade_management.breakeven_at_r": float,
     "trade_management.max_trade_duration_hours": float,
+    "trade_management.live_trail.start_profit": float,
+    "trade_management.live_trail.gap_start": float,
+    "trade_management.live_trail.gap_end": float,
+    "trade_management.live_trail.gap_end_profit": float,
+    "trade_management.live_trail.target_r": float,
+    "trade_management.consolidation.bars": int,
+    "trade_management.consolidation.max_range_atr": float,
     "telegram.approval_timeout_minutes": int,
 }
 
@@ -50,11 +59,17 @@ RISK_UP_WHEN_HIGHER: frozenset[str] = frozenset({
     "risk.max_open_positions", "risk.max_positions_per_symbol", "risk.max_total_open_risk_pct",
     "risk.max_spread_atr", "risk.max_lots", "ai.max_risk_pct", "news.sentiment.strong", "news.sentiment.moderate",
     "trade_management.breakeven_at_r",
-    "trade_management.max_trade_duration_hours",
+    "trade_management.max_trade_duration_hours", "risk.max_bot_positions", "risk.max_total_bot_lots",
+    # A later start, a wider gap and a further target give back more open profit; a longer or tighter flat test books
+    # part of the profit less often.
+    "trade_management.live_trail.start_profit", "trade_management.live_trail.gap_start",
+    "trade_management.live_trail.gap_end", "trade_management.live_trail.gap_end_profit",
+    "trade_management.live_trail.target_r", "trade_management.consolidation.bars",
 })
 RISK_UP_WHEN_LOWER: frozenset[str] = frozenset({
     "risk.min_entry_spacing_atr", "risk.min_reward_risk", "strategy.min_rule_score", "ai.confidence.skip_below",
     "ai.confidence.half_size_below", "news.blackout.high_minutes_before", "news.blackout.high_minutes_after",
+    "trade_management.consolidation.max_range_atr",
 })
 RISK_NEUTRAL: frozenset[str] = frozenset({"telegram.approval_timeout_minutes"})
 

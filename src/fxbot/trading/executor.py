@@ -120,14 +120,18 @@ class Executor:
         return abs(float(p))
 
     async def size(self, symbol: str, direction: str, entry: float, sl: float, spec: SymbolSpec, equity: float,
-                   factor: float, max_risk_pct: float | None = None, manual: bool = False) -> SizeResult:
+                   factor: float, max_risk_pct: float | None = None, manual: bool = False,
+                   lots_left: float | None = None) -> SizeResult:
         """``max_risk_pct``: what is left of the total open-risk cap; the trade's risk is capped to it. ``manual``: a
-        trade placed by hand, which has its own lot cap (``risk.manual_max_lots``)."""
+        trade placed by hand, which has its own lot cap (``risk.manual_max_lots``). ``lots_left``: what is left of the
+        total for all open bot trades (``risk.max_total_bot_lots``)."""
         r = self.s.risk
+        per_trade = r.manual_lot_cap if manual else r.max_lots
+        if lots_left is not None:
+            per_trade = lots_left if per_trade is None else min(per_trade, lots_left)
         lpl = await self.loss_per_lot(symbol, direction, entry, sl)
         return size_from_loss_per_lot(equity, self.s.risk.risk_per_trade_pct, lpl, spec, factor, max_risk_pct,
-                                      lot_ceiling(equity, r.max_lots_per_1000_equity,
-                                                  r.manual_lot_cap if manual else r.max_lots),
+                                      lot_ceiling(equity, r.max_lots_per_1000_equity, per_trade),
                                       self.s.risk.min_lot_budget_multiple)
 
     async def position_risk(self, p) -> float | None:
@@ -140,6 +144,21 @@ class Executor:
         if pnl is None:
             raise ExecutionError(f"order_calc_profit failed for {p.symbol} #{p.ticket}")
         return max(0.0, -float(pnl))
+
+    async def position_now(self, p) -> tuple[bool | None, float | None]:
+        """(in profit at the price the position would close at now, money the account loses from now if its SL is hit).
+        The second is above ``position_risk`` while the trade is in profit: the open profit goes too. None = unknown."""
+        tick = await self.gw.call("symbol_info_tick", p.symbol)
+        if tick is None:
+            return None, None
+        buy = p.type == mt5.POSITION_TYPE_BUY
+        price = tick.bid if buy else tick.ask
+        in_profit = (price - p.price_open) * (1 if buy else -1) > 0
+        if not p.sl:
+            return in_profit, None
+        drop = await self.gw.call("order_calc_profit", mt5.ORDER_TYPE_BUY if buy else mt5.ORDER_TYPE_SELL, p.symbol,
+                                  float(p.volume), price, p.sl)
+        return in_profit, None if drop is None else max(0.0, -float(drop))
 
     async def margin_check(self, symbol: str, direction: str, volume: float, price: float) -> MarginCheck:
         """Free margin left after a new trade, from the broker's own ``order_calc_margin``."""

@@ -302,7 +302,7 @@ The same messages as Telegram, as plain text (the backend strips Telegram HTML t
 | `commission` | float or null | Commission plus fees, the other cost part of `profit` (gross price P/L = `profit - swap - commission`). `null` like `swap` |
 | `r_multiple` | float or null | |
 | `initial_risk` | float | |
-| `exit_reason` | string | `sl`, `tp`, `manual`, `system`, `stop_out`, `breakeven`, `trailing`, `time_exit`, `supertrend`, `stop_all`, `jev_close` (Jev closed it early), `other` |
+| `exit_reason` | string | `sl`, `tp`, `manual`, `system`, `stop_out`, `breakeven`, `trailing`, `time_exit`, `supertrend`, `stop_all`, `jev_close` (Jev closed it early), `consolidation` (profit booked because price went flat), `other` |
 | `source` | string | `auto` / `approved` / `manual` |
 | `session` | string | Session of the open time (UTC): `asia` (22:00 to 07:00), `london` (07:00 to 13:00), `new_york` (13:00 to 22:00) |
 | `signal_id` | int or null | |

@@ -10,10 +10,12 @@ import math
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from fxbot.config import TradeMgmtCfg
+import pandas as pd
+
+from fxbot.config import ConsolidationCfg, LiveTrailCfg, TradeMgmtCfg
 
 # Stop moves after which the trade is safe (stop at the entry or better) and the trailing stop may start.
-SAFE_SL_REASONS = frozenset({"breakeven", "lock_profit"})
+SAFE_SL_REASONS = frozenset({"breakeven", "lock_profit", "trailing"})
 
 
 @dataclass
@@ -29,6 +31,7 @@ class Position:
     initial_sl: float = 0.0
     breakeven_done: bool = False
     partial_done: bool = False  # part of the position was already closed ("book half")
+    can_split: bool = True  # False: too small to close a part of it (0.01 lot), so the partial rule is skipped
     realised: float = 0.0  # money booked by partial closes (backtest)
     signal_id: str | None = None
     jev_action: str | None = None
@@ -73,6 +76,7 @@ class Decision:
     sl_reason: str | None = None
     close_reason: str | None = None
     partial_fraction: float | None = None  # close this share of the position now (profit booking)
+    new_tp: float | None = None  # move the target here (live trailing stop)
 
 
 def partial_volume(volume: float, fraction: float, step: float, vmin: float) -> float:
@@ -132,7 +136,7 @@ def on_bar_close(pos: Position, bar: Bar, now: datetime, cfg: TradeMgmtCfg, be_b
     reason = None
     pc = cfg.partial
     lk = cfg.lock_profit
-    if pc.enabled and not pos.partial_done and r > 0 and gain >= pc.at_r * r:
+    if pc.enabled and pos.can_split and not pos.partial_done and r > 0 and gain >= pc.at_r * r:
         # Book part of the profit and make the rest risk-free in one step (trailing starts next bar). With the
         # profit lock on (and already reached), the stop goes to the locked level instead of plain breakeven.
         locked = lk.enabled and gain >= lk.at_r * r
@@ -157,10 +161,85 @@ def on_bar_close(pos: Position, bar: Bar, now: datetime, cfg: TradeMgmtCfg, be_b
     return Decision(new_sl=new_sl, sl_reason=reason)
 
 
+def trail_gap(gain: float, cfg: LiveTrailCfg) -> float:
+    """How far behind price the live stop follows at ``gain``: ``gap_start`` at ``start_profit``, narrowing in a
+    straight line to ``gap_end`` at ``gap_end_profit`` and beyond."""
+    done = (gain - cfg.start_profit) / (cfg.gap_end_profit - cfg.start_profit)
+    return cfg.gap_start - (cfg.gap_start - cfg.gap_end) * min(1.0, max(0.0, done))
+
+
+def on_live_price(pos: Position, price: float, cfg: LiveTrailCfg, move_target: bool = True) -> Decision:
+    """The live trailing stop at ``price`` (the price the position would close at now). Nothing happens below
+    ``start_profit``. The stop only ever moves in the trade's favour, by at least ``min_step``. ``move_target``: also
+    move the fixed target out to ``target_r`` (never closer; a trade without a target keeps none)."""
+    gain = (price - pos.entry) * pos.sign
+    if not cfg.enabled or gain < cfg.start_profit - 1e-9:
+        return Decision()
+    sl = price - pos.sign * trail_gap(gain, cfg)
+    better = not pos.sl or (sl - pos.sl) * pos.sign >= max(cfg.min_step, 1e-9)
+    tp = None
+    r = (pos.entry - pos.initial_sl) * pos.sign  # not above 0 when the first stop is unknown: leave the target alone
+    if move_target and cfg.target_r is not None and r > 0 and pos.tp and math.isfinite(pos.tp):
+        goal = pos.entry + pos.sign * cfg.target_r * r
+        tp = goal if (goal - pos.tp) * pos.sign > 0.01 * r else None  # tolerance: the broker rounds prices
+    return Decision(new_sl=sl if better else None, sl_reason="trailing" if better else None, new_tp=tp)
+
+
+# Consolidation -----------------------------------------------------------------------------------------------------
+def consolidation_flags(df: pd.DataFrame, cfg: ConsolidationCfg) -> pd.Series:
+    """Per closed bar: the last ``bars`` bars together stayed inside ``max_range_atr`` x the ATR from just before them
+    (so a quiet stretch does not shrink its own yardstick). ``df`` needs high, low and atr."""
+    width = df["high"].rolling(cfg.bars).max() - df["low"].rolling(cfg.bars).min()
+    return width <= cfg.max_range_atr * df["atr"].shift(cfg.bars)
+
+
+def consolidation_due(flags: pd.Series, cfg: ConsolidationCfg, booked_at: pd.Timestamp | None) -> bool:
+    """Price is flat at the last bar and this flat stretch was not booked yet: since the bar of the last booking, price
+    must have left the range and at least ``bars`` bars must have passed."""
+    if not len(flags) or not bool(flags.iloc[-1]):
+        return False
+    if booked_at is None:
+        return True
+    since = flags[flags.index > booked_at]
+    return len(since) >= cfg.bars and not bool(since.all())
+
+
+@dataclass(frozen=True)
+class Holding:
+    """One open trade as the consolidation rule sees it."""
+    key: int
+    profit: float  # price distance in the trade's favour (USD per ounce on gold)
+    can_split: bool  # large enough to close half of it
+    partial_done: bool = False
+    seasoned: bool = True  # opened before the flat stretch began
+
+
+def plan_consolidation(holdings: list[Holding], cfg: ConsolidationCfg) -> dict[int, str]:
+    """What to do with each open trade when price goes flat: ``split`` (book half of it), ``close`` or ``protect`` (stop
+    to breakeven or better). Only trades in profit by ``min_profit`` that were open before the flat stretch are touched.
+
+      * a trade large enough to split: half of it is booked, once,
+      * trades too small to split (0.01 lot): half of them are closed, rounded down, the most profitable first,
+      * a single trade too small to split: stays open with its stop at breakeven or better."""
+    def ready(h: Holding) -> bool:
+        return h.seasoned and h.profit > 0 and h.profit >= cfg.min_profit
+
+    out = {h.key: "split" for h in holdings if h.can_split and not h.partial_done and ready(h)}
+    small = [h for h in holdings if not h.can_split and not h.partial_done]
+    winners = sorted((h for h in small if ready(h)), key=lambda h: -h.profit)
+    if len(small) == 1:
+        out.update({h.key: "protect" for h in winners})
+    else:
+        out.update({h.key: "close" for h in winners[:len(small) // 2]})
+    return out
+
+
 def apply_decision_sl(pos: Position, d: Decision, now: datetime) -> None:
     if d.partial_fraction is not None:
         pos.partial_done = True
         pos.breakeven_done = True  # the stop is at breakeven (or already better), so trailing may start
+    if d.new_tp is not None:
+        pos.tp = d.new_tp
     if d.new_sl is None:
         return
     pos.sl = d.new_sl

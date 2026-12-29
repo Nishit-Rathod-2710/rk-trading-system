@@ -172,7 +172,7 @@ def test_read_endpoints_return_contract_shapes(orch):
         assert news["blackout"]["active"] is False and news["blackout_rules"]["currencies"] == ["EUR", "USD"]
         settings = c.get("/api/settings").json()
         items = {i["key"]: i for i in settings["items"]}
-        assert len(items) == 23 and items["risk.risk_per_trade_pct"]["ceiling"] == 10.0
+        assert len(items) == 32 and items["risk.risk_per_trade_pct"]["ceiling"] == 10.0
         assert items["risk.max_lots"]["ceiling"] is None  # the test loader switches the lot ceiling off
         assert items["ai.on_outage"]["choices"] == ["approval", "skip"] and settings["test_signal_allowed"] is True
         assert items["risk.min_reward_risk"]["floor"] is not None

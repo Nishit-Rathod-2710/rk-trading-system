@@ -12,6 +12,10 @@ trade's risk is also capped by what is left of that 5% after today's loss and th
 (``remaining_risk_pct``); 2 losing trades in a row on one day stop entries for that day
 (``max_losses_in_row_per_day``); 5 losing trades in one week stop entries until next week
 (``max_losses_per_week``, the system needs a review).
+
+Scale-in (29 Dec 2026), for bot trades only (trades placed by hand are neither counted nor held back): at most
+``max_bot_positions`` open at once, ``max_total_bot_lots`` in total, and with ``scale_in_only_in_profit`` a further one
+only while every open bot trade on the symbol is in profit.
 """
 
 from __future__ import annotations
@@ -37,6 +41,10 @@ class OpenPosition:
     entry: float = 0.0
     opened_at: datetime | None = None
     ticket: int | None = None
+    volume: float = 0.0
+    manual: bool = False  # placed by hand: outside the bot scale-in rules
+    in_profit: bool | None = None  # at the price it would close at now; None = unknown, counts as not in profit
+    drop_pct: float | None = None  # what equity loses from now if the SL is hit (open profit included), % of equity
 
 
 @dataclass
@@ -77,13 +85,43 @@ def open_risk_pct(a: AccountState) -> float:
 
 def daily_loss_room_pct(a: AccountState, cfg: RiskCfg) -> float:
     """How much more the account may lose today if every open stop and the new trade's stop are hit: the daily loss
-    limit minus today's loss so far minus the open risk (never negative)."""
-    return max(0.0, cfg.max_daily_loss_pct - daily_loss_pct(a) - open_risk_pct(a))
+    limit minus today's loss so far minus the open risk (never negative).
+
+    Open profit can hide a loss that was already booked today: equity looks fine, but the profit is gone once the stops
+    are hit. So when every position's ``drop_pct`` is known, the room is also measured from the equity that would be
+    left with every open stop hit, and the smaller of the two counts."""
+    room = cfg.max_daily_loss_pct - daily_loss_pct(a) - open_risk_pct(a)
+    if a.day_start_equity and all(p.drop_pct is not None for p in a.open_positions):
+        day_change = (a.day_start_equity - a.equity) / a.day_start_equity * 100  # below 0 = the day is up
+        room = min(room, cfg.max_daily_loss_pct - day_change - sum(p.drop_pct for p in a.open_positions))
+    return max(0.0, room)
 
 
 def remaining_risk_pct(a: AccountState, cfg: RiskCfg) -> float:
     """Risk budget left for a new trade (never negative): the open-risk cap and the daily loss room."""
     return max(0.0, min(cfg.max_total_open_risk_pct - open_risk_pct(a), daily_loss_room_pct(a, cfg)))
+
+
+def bot_lots_left(a: AccountState, cfg: RiskCfg) -> float | None:
+    """Lots a new bot trade may still use under ``max_total_bot_lots`` (None = no such limit)."""
+    if cfg.max_total_bot_lots is None:
+        return None
+    return max(0.0, round(cfg.max_total_bot_lots - sum(p.volume for p in a.open_positions if not p.manual), 8))
+
+
+def check_scale_in(a: AccountState, symbol: str, cfg: RiskCfg) -> LimitCheck:
+    """The scale-in rules for one more bot trade (see the module docstring)."""
+    bots = [p for p in a.open_positions if not p.manual]
+    if cfg.max_bot_positions is not None and len(bots) >= cfg.max_bot_positions:
+        return LimitCheck(False, f"{len(bots)} open bot trades, limit {cfg.max_bot_positions}")
+    left = bot_lots_left(a, cfg)
+    if left is not None and left <= 1e-9:
+        return LimitCheck(False, f"open bot trades already use the {cfg.max_total_bot_lots} lot total")
+    if cfg.scale_in_only_in_profit:
+        waiting = [p for p in bots if p.symbol == symbol and not p.in_profit]
+        if waiting:
+            return LimitCheck(False, f"scale-in: {len(waiting)} of {len(bots)} open bot trade(s) not in profit yet")
+    return LimitCheck(True, "ok")
 
 
 def _in_window(t: time, start: time, end: time) -> bool:
@@ -148,13 +186,18 @@ def check_account(a: AccountState, cfg: RiskCfg) -> LimitCheck:
 
 def check_new_trade(
     a: AccountState, symbol: str, base: str, quote: str, cfg: RiskCfg, now: datetime,
-    direction: str | None = None, entry: float | None = None, atr: float | None = None,
+    direction: str | None = None, entry: float | None = None, atr: float | None = None, manual: bool = False,
 ) -> LimitCheck:
     """All limits for one new entry. ``direction``, ``entry`` and ``atr`` enable the same-direction and spacing
-    rules; callers that do not know them yet (the backtester) skip those two."""
+    rules; callers that do not know them yet (the backtester) skip those two. ``manual``: a trade placed by hand, which
+    the bot scale-in rules do not hold back."""
     acct = check_account(a, cfg)
     if not acct.ok:
         return acct
+    if not manual:
+        scale = check_scale_in(a, symbol, cfg)
+        if not scale.ok:
+            return scale
     same = [p for p in a.open_positions if p.symbol == symbol]
     if len(same) >= cfg.max_positions_per_symbol:
         return LimitCheck(False, f"{len(same)} open {symbol} positions, limit {cfg.max_positions_per_symbol}")

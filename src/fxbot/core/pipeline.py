@@ -40,6 +40,7 @@ from fxbot.risk.limits import (
     AccountState,
     LimitCheck,
     OpenPosition,
+    bot_lots_left,
     check_account,
     check_new_trade,
     remaining_risk_pct,
@@ -193,16 +194,26 @@ class Pipeline:
                     break
                 row_today += 1
         opens = []
-        for p in await self.ex.our_positions():
+        positions = await self.ex.our_positions()
+        by_hand = self._manual_tickets([p.ticket for p in positions])
+        for p in positions:
             money = await self.ex.position_risk(p)
             # A position without SL counts as a full-size trade (should never happen: every order has an SL).
             pct = self.s.risk.risk_per_trade_pct if money is None else (money / equity * 100 if equity else 0.0)
+            in_profit, drop = await self.ex.position_now(p)
             opens.append(OpenPosition(p.symbol, "buy" if p.type == mt5.POSITION_TYPE_BUY else "sell",
                                       *symbol_currencies(p.symbol), risk_pct=pct, entry=float(p.price_open),
-                                      opened_at=datetime.fromtimestamp(p.time, UTC), ticket=p.ticket))
+                                      opened_at=datetime.fromtimestamp(p.time, UTC), ticket=p.ticket,
+                                      volume=float(p.volume), manual=p.ticket in by_hand, in_profit=in_profit,
+                                      drop_pct=drop / equity * 100 if drop is not None and equity else None))
         return AccountState(equity, float(day["equity"]), peak, float(initial["value"]), trades_today or 0, opens,
                             losses, last_loss.replace(tzinfo=None) if last_loss else None,
                             losses_in_row_today=row_today, losses_this_week=losses_week)
+
+    def _manual_tickets(self, tickets: list[int]) -> set[int]:
+        """Which of ``tickets`` were placed by hand (dashboard or Telegram)."""
+        with self.db.session() as s:
+            return set(s.scalars(select(Trade.ticket).where(Trade.ticket.in_(tickets), Trade.source == "manual")).all())
 
     @staticmethod
     def week_start_utc(now_utc: datetime) -> datetime:
@@ -251,12 +262,12 @@ class Pipeline:
         self._set_kv(LOSS_RESET_KEY, {"at": now_utc.isoformat(), "by": actor})
 
     def check_limits(self, acct: AccountState, symbol: str, direction: str, entry: float, atr: float,
-                     now_utc: datetime | None = None):
-        """All risk limits for one new entry (also used for approvals and Telegram manual trades)."""
+                     now_utc: datetime | None = None, manual: bool = False):
+        """All risk limits for one new entry (also used for approvals and, with ``manual``, trades placed by hand)."""
         now_utc = now_utc or datetime.now(UTC)
         # Cooldown times are compared in naive UTC (trade close times are stored in UTC).
         return check_new_trade(acct, symbol, *symbol_currencies(symbol), self.s.risk, now_utc.replace(tzinfo=None),
-                               direction=direction, entry=entry, atr=atr)
+                               direction=direction, entry=entry, atr=atr, manual=manual)
 
     def _streak(self, symbol: str | None = None) -> str:
         """Win / loss streak of this account's closed trades, e.g. W2 or L3."""
@@ -654,7 +665,9 @@ class Pipeline:
             gate_text += f" | risk {self.s.risk.risk_per_trade_pct * factor:.2f}% (strong setup)"
         est_entry = tick.ask if sig.direction == "buy" else tick.bid
         budget = remaining_risk_pct(acct, self.s.risk)
-        size = await self.ex.size(symbol, sig.direction, est_entry, sig.sl, spec, acct.equity, factor, budget)
+        lots_left = bot_lots_left(acct, self.s.risk)
+        size = await self.ex.size(symbol, sig.direction, est_entry, sig.sl, spec, acct.equity, factor, budget,
+                                  lots_left=lots_left)
         if size.lots <= 0:
             sid = self._record(sig, "skipped", size.reason, {**ctx, "jev": gate_text})
             return Outcome(symbol, "skipped", size.reason, sid)
@@ -675,7 +688,8 @@ class Pipeline:
             return Outcome(symbol, "paper", "paper mode", sid, details=extra)
         if self.s.mode == "semi_auto" or outage:
             sid = self._record(sig, "pending", "waiting for approval", extra)
-            full = await self.ex.size(symbol, sig.direction, est_entry, sig.sl, spec, acct.equity, 1.0, budget)
+            full = await self.ex.size(symbol, sig.direction, est_entry, sig.sl, spec, acct.equity, 1.0, budget,
+                                      lots_left=lots_left)
             card = ApprovalCard(uuid.uuid4().hex[:8], symbol, sig.direction, est_entry, sig.sl, sig.tp, full.lots,
                                 full.risk_amount, sig.reward_risk, sig.reasons, gate_text,
                                 now_utc + timedelta(minutes=self.s.telegram.approval_timeout_minutes), factor,
@@ -744,7 +758,7 @@ class Pipeline:
             return Outcome(sig.symbol, "skipped", lim.reason, pa.signal_id)
         size = await self.ex.size(sig.symbol, sig.direction, price, sig.sl, pa.spec, acct.equity,
                                   factor if factor is not None else pa.card.suggested_factor,
-                                  remaining_risk_pct(acct, self.s.risk))
+                                  remaining_risk_pct(acct, self.s.risk), lots_left=bot_lots_left(acct, self.s.risk))
         if size.lots <= 0:
             self._mark(pa.signal_id, "skipped", size.reason)
             return Outcome(sig.symbol, "skipped", size.reason, pa.signal_id)
